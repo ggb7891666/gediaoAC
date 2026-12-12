@@ -1,0 +1,65 @@
+package cc.gediaoac.check;
+
+import cc.gediaoac.GediaoACPlugin;
+import cc.gediaoac.Settings;
+import cc.gediaoac.data.PlayerData;
+import cc.gediaoac.util.Geometry;
+
+/**
+ * Reach (3.1 max, eye to expanded 1.8 player box) and CPS (15 max) built from C02 attack
+ * packets. Only attacks, never arm swings, are counted, so cancelling C0A does not help.
+ */
+public final class CombatCheck {
+
+    private final GediaoACPlugin plugin;
+    private final Settings st;
+
+    public CombatCheck(GediaoACPlugin plugin, Settings st) {
+        this.plugin = plugin;
+        this.st = st;
+    }
+
+    /** @return true when the attack packet must be cancelled. */
+    public boolean handleAttack(PlayerData d, int targetEntityId) {
+        if (d.exempt || d.dead) return false;
+        long now = System.nanoTime();
+
+        boolean cancel = false;
+
+        if (st.cpsEnabled && !d.allowFlight && !d.inVehicle) {
+            d.attackTimes.addLast(now);
+            while (true) {
+                Long head = d.attackTimes.peekFirst();
+                if (head == null || now - head < 1_000_000_000L) break;
+                d.attackTimes.pollFirst();
+            }
+            if (d.attackTimes.size() > st.maxCps) {
+                plugin.alerts().flag(d, "CPS", d.attackTimes.size() + " attacks/1s");
+                if (st.cpsBlock) cancel = true;
+            }
+        }
+
+        if (st.reachEnabled && !d.allowFlight && !d.inVehicle) {
+            PlayerData target = plugin.dataByEntityId(targetEntityId);
+            if (target != null && !target.exempt && !target.inVehicle && !target.dead && target.history.size() > 0) {
+                int count = Math.max(1, st.reachLagCompTicks + 1);
+                double[] xs = new double[count];
+                double[] ys = new double[count];
+                double[] zs = new double[count];
+                int n = target.history.copyNewest(count, xs, ys, zs);
+
+                double eye = d.y + (d.sneaking ? Geometry.EYE_HEIGHT_SNEAK : Geometry.EYE_HEIGHT);
+                double min = Double.MAX_VALUE;
+                for (int i = 0; i < n; i++) {
+                    double dist = Geometry.eyeToPlayerBox(d.x, eye, d.z, xs[i], ys[i], zs[i]);
+                    if (dist < min) min = dist;
+                }
+                if (min > st.maxReach + 0.01D) {
+                    plugin.alerts().flag(d, "Reach", String.format("%.3f > %.2f", min, st.maxReach));
+                    if (st.reachBlock) cancel = true;
+                }
+            }
+        }
+        return cancel;
+    }
+}

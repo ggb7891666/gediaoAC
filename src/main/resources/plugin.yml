@@ -1,0 +1,20 @@
+name: gediaoAC
+main: cc.gediaoac.GediaoACPlugin
+version: 1.0.0
+author: Gediao
+description: "Minimal 1.8.8 HvH anticheat: movement, nofall, velocity, bad packets, timer, teleport, reach 3.1, CPS 15"
+commands:
+  gediaoac:
+    description: gediaoAC admin command
+    usage: /gediaoac <reload|alerts|status>
+    aliases: [hvg, hac]
+permissions:
+  gediaoac.admin:
+    description: Reload and inspect gediaoAC
+    default: op
+  gediaoac.alerts:
+    description: Receive gediaoAC alerts
+    default: op
+  gediaoac.bypass:
+    description: Exempt a player from all gediaoAC checks
+    default: false

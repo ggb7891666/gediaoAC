@@ -1,0 +1,69 @@
+# gediaoAC 1.8.8 — 只做这些检测，其余一律不检测
+# movement（含 speed/fly/step，强制疾跑与悬空静止均不判定）
+# nofall 落地伪造 / velocity 反击退 / badpackets 畸形包 / timer 变速 / teleport 传送
+# reach 攻击距离 3.1 / cps 每秒点击 15
+
+prefix: "&8[&cgediaoAC&8]&r"
+
+alerts:
+  console: true
+  staff: true
+  player-vl: false       # send "Cheat Level" to the flagged player (English only)
+
+punish:
+  setback: true          # 移动类违规只拉回，不 ban、不踢出
+  violation-window-seconds: 60   # VL 滚动统计窗口（仅用于拉回判定）
+
+exempt:
+  permission: gediaoac.bypass   # 拥有该权限的玩家全部豁免
+  players: []            # 按玩家名豁免，不区分大小写；例如 ["Notch", "Herobrine"]
+  uuids: []              # 按玩家 UUID 豁免；例如 ["069a79f4-44e9-4726-a5be-fca90e38aaf5"]
+
+checks:
+  movement:
+    enabled: true
+    max-speed: 0.36        # 单 tick 水平上限（含强制疾跑）
+    speed-potion: 0.20     # 每级速度药水加成
+    sprint-jump-speed: 0.52
+    buffer: 0.10
+    setback-vl: 3
+  fly:
+    enabled: true
+    allow-hover: true      # 悬空静止不判定、不拉回
+    max-jump-height: 1.35
+    max-air-rise-ticks: 8
+    glide-air-ticks: 12
+    hover-horizontal: 0.02  # 只有真正悬空静止才豁免（水平位移）
+    hover-vertical: 0.02
+  nofall:
+    enabled: true
+    tolerance: 0.10        # ground=true 与服务器实际支撑面差值超过该值判 NoFall
+  step:
+    enabled: true
+    max-step: 0.65
+  timer:
+    enabled: true
+    max-position-packets-3s: 63   # 原版 60，超过视为变速
+    max-burst-packets: 6          # 100ms 内超过该数量视为延迟爆发/Blink
+    burst-window-ms: 100
+  teleport:
+    enabled: true
+    max-distance: 3.0
+    max-vertical: 2.0
+  badpackets:
+    enabled: true
+  velocity:
+    enabled: true
+    min-knockback: 0.10
+    min-ratio: 0.75        # 实际水平位移低于预期 75% 判反击退
+    window-ms: 100
+    max-ping-compensation-ms: 300
+  reach:
+    enabled: true
+    max-reach: 3.10
+    block: true
+    lag-comp-ticks: 1
+  cps:
+    enabled: true
+    max-cps: 15
+    block: true
