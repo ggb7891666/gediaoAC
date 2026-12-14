@@ -13,6 +13,15 @@ alerts:
 punish:
   setback: true          # 移动类违规只拉回，不 ban、不踢出
   violation-window-seconds: 60   # VL 滚动统计窗口（仅用于拉回判定）
+  combat:                # 战斗类（CPS / Reach）处罚，不 ban、不踢出
+    enabled: true
+    duration-seconds: 60 # 单次处罚持续 1 分钟，避免误判长期生效
+    damage-multiplier: 0.5    # CPS 处罚：该玩家造成伤害 x0.5
+    reach-iframe-ticks: 20    # Reach 处罚：被打目标无敌帧 20 tick（原版 10）
+    strikes-first: 5     # 第一次实锤需要累计 5 次 CPS/Reach 违规
+    strikes-second: 3    # 第二次 3 次
+    strikes-others: 2    # 之后每次 2 次
+    strike-cooldown-ms: 1000  # 同一检测两次计入之间至少间隔 1 秒，防瞬间刷满
 
 exempt:
   permission: gediaoac.bypass   # 拥有该权限的玩家全部豁免
@@ -61,9 +70,9 @@ checks:
   reach:
     enabled: true
     max-reach: 3.10
-    block: true
+    block: false           # true = 直接丢弃超距攻击包；默认 false，交给 punish.combat 处罚
     lag-comp-ticks: 1
   cps:
     enabled: true
     max-cps: 15
-    block: true
+    block: false           # true = 直接丢弃超频攻击包；默认 false，交给 punish.combat 处罚
