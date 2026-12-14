@@ -65,12 +65,22 @@ public final class Settings {
 
     public boolean reachEnabled = true;
     public double maxReach = 3.10D;
-    public boolean reachBlock = true;
+    public boolean reachBlock = false;
     public int reachLagCompTicks = 1;
 
     public boolean cpsEnabled = true;
     public int maxCps = 15;
-    public boolean cpsBlock = true;
+    public boolean cpsBlock = false;
+
+    // Combat punishment: CPS -> damage halved, Reach -> victim i-frames, both for one minute.
+    public boolean combatPunishEnabled = true;
+    public int combatStrikesFirst = 5;
+    public int combatStrikesSecond = 3;
+    public int combatStrikesOthers = 2;
+    public long combatPunishDurationMs = 60_000L;
+    public long combatStrikeCooldownMs = 1_000L;
+    public double combatDamageMultiplier = 0.5D;
+    public int combatReachIframeTicks = 20;
 
     public static Settings load(FileConfiguration c) {
         Settings s = new Settings();
@@ -144,6 +154,15 @@ public final class Settings {
         s.cpsEnabled = c.getBoolean("checks.cps.enabled", s.cpsEnabled);
         s.maxCps = Math.max(1, c.getInt("checks.cps.max-cps", s.maxCps));
         s.cpsBlock = c.getBoolean("checks.cps.block", s.cpsBlock);
+
+        s.combatPunishEnabled = c.getBoolean("punish.combat.enabled", s.combatPunishEnabled);
+        s.combatStrikesFirst = Math.max(1, c.getInt("punish.combat.strikes-first", s.combatStrikesFirst));
+        s.combatStrikesSecond = Math.max(1, c.getInt("punish.combat.strikes-second", s.combatStrikesSecond));
+        s.combatStrikesOthers = Math.max(1, c.getInt("punish.combat.strikes-others", s.combatStrikesOthers));
+        s.combatPunishDurationMs = Math.max(1L, c.getLong("punish.combat.duration-seconds", 60L)) * 1000L;
+        s.combatStrikeCooldownMs = Math.max(0L, c.getLong("punish.combat.strike-cooldown-ms", s.combatStrikeCooldownMs));
+        s.combatDamageMultiplier = clamp(c.getDouble("punish.combat.damage-multiplier", s.combatDamageMultiplier), 0.0D, 1.0D);
+        s.combatReachIframeTicks = Math.max(1, c.getInt("punish.combat.reach-iframe-ticks", s.combatReachIframeTicks));
 
         return s;
     }

@@ -65,6 +65,30 @@ public final class AlertService {
 
     }
 
+    /** Announce an applied combat punishment to console/staff. Called from the Netty thread. */
+    public void combatPunish(final PlayerData data, final int level, final String effect, final long durationSeconds) {
+        plugin.queue(new Runnable() {
+            @Override
+            public void run() {
+                String line = data.name + " combat punish Lv." + level
+                        + " (" + effect + ", " + durationSeconds + "s)";
+                if (settings.alertConsole) {
+                    Bukkit.getLogger().warning("[gediaoAC] " + line);
+                }
+                if (settings.alertStaff) {
+                    String msg = color(settings.prefix) + " &c" + data.name + " &7combat punish &cLv." + level
+                            + " &8(" + effect + ", " + durationSeconds + "s)";
+                    for (Player p : Bukkit.getOnlinePlayers()) {
+                        if (muted.contains(p.getUniqueId())) continue;
+                        if (p.hasPermission("gediaoac.alerts")) {
+                            p.sendMessage(color(msg));
+                        }
+                    }
+                }
+            }
+        });
+    }
+
     public boolean toggle(UUID uuid) {
         if (muted.contains(uuid)) {
             muted.remove(uuid);
