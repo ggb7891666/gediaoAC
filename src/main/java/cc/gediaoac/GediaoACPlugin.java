@@ -37,9 +37,10 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
 
     private static final String HANDLER_NAME = "gediaoac";
 
-    private Settings settings;
-    private AlertService alerts;
-    private CheckManager checks;
+    private volatile Settings settings;
+    private volatile AlertService alerts;
+    private volatile CheckManager checks;
+    private volatile CombatPunishService combatPunish;
     private BukkitTask tickTask;
 
     private final Map<UUID, PlayerData> players = new ConcurrentHashMap<UUID, PlayerData>();
@@ -50,7 +51,9 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
     public void onEnable() {
         saveDefaultConfig();
         loadSettings();
+        combatPunish = new CombatPunishService(this);
         Bukkit.getPluginManager().registerEvents(this, this);
+        Bukkit.getPluginManager().registerEvents(combatPunish, this);
         getCommand("gediaoac").setExecutor(new CommandHandler());
         for (Player p : Bukkit.getOnlinePlayers()) {
             handleJoin(p);
@@ -62,10 +65,15 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
             }
         }, 1L, 1L);
         getLogger().info("gediaoAC enabled: movement/nofall/velocity/badpackets/timer/teleport/reach/cps only");
+        if (settings.combatPunishEnabled && (settings.cpsBlock || settings.reachBlock)) {
+            getLogger().warning("checks.cps.block / checks.reach.block are true: flagged attacks are dropped, "
+                    + "so punish.combat has almost no effect. Set them to false to use the damage/i-frame penalty.");
+        }
     }
 
     @Override
     public void onDisable() {
+        if (combatPunish != null) combatPunish.saveNow();
         if (tickTask != null) tickTask.cancel();
         for (Player p : Bukkit.getOnlinePlayers()) {
             uninject(p);
@@ -84,11 +92,17 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
     public void reloadSettings() {
         reloadConfig();
         loadSettings();
+        if (combatPunish != null) {
+            for (PlayerData d : players.values()) {
+                combatPunish.onReload(d);
+            }
+        }
     }
 
     public Settings settings() { return settings; }
     public AlertService alerts() { return alerts; }
     public CheckManager checks() { return checks; }
+    public CombatPunishService combatPunish() { return combatPunish; }
 
     public PlayerData data(Player p) { return players.get(p.getUniqueId()); }
     public PlayerData dataByEntityId(int id) { return byEntityId.get(id); }
@@ -104,6 +118,7 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
         PlayerData d = new PlayerData(p);
         players.put(p.getUniqueId(), d);
         byEntityId.put(d.entityId, d);
+        if (combatPunish != null) combatPunish.onJoin(d);
         snapshot(p, d);
         inject(p, d);
     }
@@ -368,6 +383,13 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
                 }
             }
             if (!any) sb.append(" &a0");
+            sb.append(" &7punish=&eLv").append(d.combatPunish.level())
+                    .append("&7(").append(d.combatPunish.strikes()).append("/").append(d.combatPunish.threshold()).append(")");
+            long now = System.currentTimeMillis();
+            long half = d.combatPunish.halfRemainingMs(now);
+            long iframe = d.combatPunish.iframeRemainingMs(now);
+            if (half > 0L) sb.append(" &7dmgHalf=&c").append(half / 1000L).append("s");
+            if (iframe > 0L) sb.append(" &7iframe=&c").append(iframe / 1000L).append("s");
             sender.sendMessage(AlertService.color(sb.toString()));
         }
 
