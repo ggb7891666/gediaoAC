@@ -3,6 +3,7 @@ package cc.gediaoac;
 import cc.gediaoac.data.CombatPunishState;
 import cc.gediaoac.data.PlayerData;
 import org.bukkit.configuration.file.YamlConfiguration;
+import org.bukkit.entity.LivingEntity;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -17,10 +18,10 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * Applies the escalating combat punishment (CPS / Reach).
  *
- * <p>CPS punishment halves the offender's outgoing melee damage for one minute; Reach
- * punishment gives the victim 20 ticks of damage immunity after every hit landed by the
- * offender during that minute. Whitelisted players are never punished and whitelisted
- * victims are never altered.</p>
+ * <p>CPS punishment halves the offender's outgoing melee damage (players and mobs alike) for a minute; Reach
+ * punishment stretches the offender's own attack interval on a victim to 20 ticks (1 s),
+ * nobody else's hits on that victim are affected. Whitelisted players are never punished and
+ * whitelisted victims are never altered.</p>
  */
 public final class CombatPunishService implements Listener {
 
@@ -104,7 +105,7 @@ public final class CombatPunishService implements Listener {
                 save();
             }
         });
-        plugin.alerts().combatPunish(d, level, kind == CombatPunishState.Kind.CPS ? "damage-x0.5" : "victim-iframe",
+        plugin.alerts().combatPunish(d, level, kind == CombatPunishState.Kind.CPS ? "damage-x0.5" : "attack-interval-20t",
                 plugin.settings().combatPunishDurationMs / 1000L);
     }
 
@@ -134,33 +135,36 @@ public final class CombatPunishService implements Listener {
     public void onDamage(EntityDamageByEntityEvent e) {
         Settings st = plugin.settings();
         if (!st.combatPunishEnabled) return;
-        if (!(e.getEntity() instanceof Player)) return;
+        if (!(e.getEntity() instanceof LivingEntity)) return;
 
-        Player victim = (Player) e.getEntity();
-        PlayerData vd = plugin.data(victim);
-        // A whitelisted victim is left completely alone: no i-frame change, no interference.
-        if (vd == null || vd.exempt || vd.dead) return;
-        long now = System.currentTimeMillis();
+        if (e.getEntity() instanceof Player) {
+            PlayerData vd = plugin.data((Player) e.getEntity());
+            // A whitelisted victim is left completely alone: no i-frame change, no interference.
+            if (vd == null || vd.exempt || vd.dead) return;
+        }
+        if (!(e.getDamager() instanceof Player)) return;
 
-        // Extended 20-tick i-frames opened by a Reach punishment: every hit bounces.
-        // Vanilla 1.8 only blocks for ~10 ticks (noDamageTicks starts at 20 and the
-        // "damage <= lastDamage" window ends at half of maxNoDamageTicks), so the
-        // remaining 10 ticks are enforced here.
-        if (vd.iframeUntilMs > now) {
+        PlayerData ad = plugin.data((Player) e.getDamager());
+        if (ad == null || ad.exempt || ad.dead) return;
+
+        final int targetId = e.getEntity().getEntityId();
+        final long now = System.currentTimeMillis();
+        final boolean reachPunished = ad.combatPunish.iframesActive(now);
+
+        // Extended 20-tick i-frames from a Reach punishment. The gate sits on the attacker and is
+        // keyed by victim, so only this offender's own follow-up hit on this victim bounces:
+        // everyone else still hits the victim at normal speed. Vanilla 1.8 already stops ~10 of
+        // the 20 ticks, this enforces the remaining ones.
+        if (reachPunished && ad.reachIframes.blocked(targetId, now)) {
             e.setCancelled(true);
             return;
         }
 
-        if (!(e.getDamager() instanceof Player)) return;
-        Player attacker = (Player) e.getDamager();
-        PlayerData ad = plugin.data(attacker);
-        if (ad == null || ad.exempt || ad.dead) return;
-
         if (ad.combatPunish.damageHalved(now)) {
             halve(e, st.combatDamageMultiplier);
         }
-        if (ad.combatPunish.iframesActive(now)) {
-            vd.iframeUntilMs = now + CombatPunishState.ticksToMs(st.combatReachIframeTicks);
+        if (reachPunished) {
+            ad.reachIframes.arm(targetId, now, CombatPunishState.ticksToMs(st.combatReachIframeTicks));
         }
     }
 

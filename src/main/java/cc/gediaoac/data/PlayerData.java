@@ -67,8 +67,11 @@ public final class PlayerData {
     public volatile boolean exempt;
     public volatile boolean dead;
 
-    /** Wall-clock end of the extended damage immunity set by a Reach punishment. */
-    public volatile long iframeUntilMs;
+    /**
+     * Reach-punishment gate for this player's own outgoing hits, keyed by victim entity id.
+     * Only the offender's hits on the victim are delayed; the victim stays hittable by everyone else.
+     */
+    public final TargetIframeGate reachIframes = new TargetIframeGate();
 
     public volatile double speedBuffer;
 
