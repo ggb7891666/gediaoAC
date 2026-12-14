@@ -35,7 +35,7 @@ CPS/Reach 违规不取消攻击包，改为累计后施加 1 分钟处罚：
 ```bash
 cd gediaoAC
 ./build.sh
-# 可用环境变量覆盘：
+# 可用环境变量覆盖：
 # JDK8=/path/to/jdk8 SPIGOT_JAR=/path/to/spigot-1.8.8.jar ./build.sh
 ```
 
