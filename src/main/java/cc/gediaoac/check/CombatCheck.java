@@ -35,6 +35,7 @@ public final class CombatCheck {
             }
             if (d.attackTimes.size() > st.maxCps) {
                 plugin.alerts().flag(d, "CPS", d.attackTimes.size() + " attacks/1s");
+                plugin.combatPunish().onFlag(d, "CPS");
                 if (st.cpsBlock) cancel = true;
             }
         }
@@ -48,7 +49,7 @@ public final class CombatCheck {
                 double[] zs = new double[count];
                 int n = target.history.copyNewest(count, xs, ys, zs);
 
-                double eye = d.y + (d.sneaking ? Geometry.EYE_HEIGHT_SNEAK : Geometry.EYE_HEIGHT);
+                double eye = d.y + (d.sneaking ? Geometry.EYE_HEIGHT_SNEAR : Geometry.EYE_HEIGHT);
                 double min = Double.MAX_VALUE;
                 for (int i = 0; i < n; i++) {
                     double dist = Geometry.eyeToPlayerBox(d.x, eye, d.z, xs[i], ys[i], zs[i]);
@@ -56,6 +57,7 @@ public final class CombatCheck {
                 }
                 if (min > st.maxReach + 0.01D) {
                     plugin.alerts().flag(d, "Reach", String.format("%.3f > %.2f", min, st.maxReach));
+                    plugin.combatPunish().onFlag(d, "Reach");
                     if (st.reachBlock) cancel = true;
                 }
             }

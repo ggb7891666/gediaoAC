@@ -67,6 +67,9 @@ public final class PlayerData {
     public volatile boolean exempt;
     public volatile boolean dead;
 
+    /** Wall-clock end of the extended damage immunity set by a Reach punishment. */
+    public volatile long iframeUntilMs;
+
     public volatile double speedBuffer;
 
     public final ConcurrentLinkedDeque<Long> positionPackets = new ConcurrentLinkedDeque<Long>();
@@ -75,6 +78,7 @@ public final class PlayerData {
 
     public final PositionHistory history = new PositionHistory(10);
     public final VelocityState velocity = new VelocityState();
+    public final CombatPunishState combatPunish = new CombatPunishState();
 
     private final Map<String, Violation> violations = new ConcurrentHashMap<String, Violation>();
 
