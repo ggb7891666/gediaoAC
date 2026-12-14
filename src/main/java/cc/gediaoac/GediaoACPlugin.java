@@ -1,6 +1,7 @@
 package cc.gediaoac;
 
 import cc.gediaoac.check.CheckManager;
+import cc.gediaoac.check.MobReachListener;
 import cc.gediaoac.data.PlayerData;
 import cc.gediaoac.net.PacketInterceptor;
 import net.minecraft.server.v1_8_R3.EntityPlayer;
@@ -54,6 +55,7 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
         combatPunish = new CombatPunishService(this);
         Bukkit.getPluginManager().registerEvents(this, this);
         Bukkit.getPluginManager().registerEvents(combatPunish, this);
+        Bukkit.getPluginManager().registerEvents(new MobReachListener(this), this);
         getCommand("gediaoac").setExecutor(new CommandHandler());
         for (Player p : Bukkit.getOnlinePlayers()) {
             handleJoin(p);
