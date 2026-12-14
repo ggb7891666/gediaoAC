@@ -49,7 +49,7 @@ public final class CombatCheck {
                 double[] zs = new double[count];
                 int n = target.history.copyNewest(count, xs, ys, zs);
 
-                double eye = d.y + (d.sneaking ? Geometry.EYE_HEIGHT_SNEAR : Geometry.EYE_HEIGHT);
+                double eye = d.y + (d.sneaking ? Geometry.EYE_HEIGHT_SNEAK : Geometry.EYE_HEIGHT);
                 double min = Double.MAX_VALUE;
                 for (int i = 0; i < n; i++) {
                     double dist = Geometry.eyeToPlayerBox(d.x, eye, d.z, xs[i], ys[i], zs[i]);
