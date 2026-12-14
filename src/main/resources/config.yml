@@ -17,7 +17,7 @@ punish:
     enabled: true
     duration-seconds: 60 # 单次处罚持续 1 分钟，避免误判长期生效
     damage-multiplier: 0.5    # CPS 处罚：该玩家造成伤害 x0.5
-    reach-iframe-ticks: 20    # Reach 处罚：被打目标无敌帧 20 tick（原版 10）
+    reach-iframe-ticks: 20    # Reach 处罚：该玩家对同一目标的攻击间隔拉长到 20 tick（原版 10），不免疫其他人的攻击
     strikes-first: 5     # 第一次实锤需要累计 5 次 CPS/Reach 违规
     strikes-second: 3    # 第二次 3 次
     strikes-others: 2    # 之后每次 2 次

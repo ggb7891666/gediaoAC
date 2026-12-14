@@ -10,7 +10,7 @@
 | badpackets | 畸形数据包（NaN/Infinity、俯仰、坐标、C08/C09/C13/C0F 等） |
 | timer | 变速（3 秒包率 + 100ms 突发包） |
 | teleport | 传送（只信服务端 S08，客户端大跳判定并丢弃） |
-| reach | 攻击距离 ≤ 3.10（1.8 实体箱 expand 0.1） |
+| reach | 攻击距离 ≤ 3.10（1.8 实体箱 expand 0.1）；玩家走 C02 包 + 延迟补偿，生物在伤害事件里判定（额外 0.10 容差 + 一 tick 位置回看） |
 | cps | 每秒攻击 ≤ 15（只数 C02 ATTACK，不数 C0A 挥臂） |
 
 移动类违规只拉回，战斗类违规按下面的累计处罚执行，全部只影响对局，不 ban、不踢出。
@@ -22,9 +22,9 @@ CPS/Reach 违规不取消攻击包，改为累计后施加 1 分钟处罚：
 | 处罚 | 效果 | 默认 |
 |---|---|---|
 | CPS | 该玩家造成的近战伤害 ×0.5 | 60 秒 |
-| Reach | 被命中目标获得 20 tick（1 秒）伤害免疫 | 60 秒 |
+| Reach | 该玩家对被命中目标的攻击间隔拉长到 20 tick（1 秒），期间他打同一个目标不掉血 | 60 秒 |
 
-累计规则：同一检测每秒最多计 1 次，两种违规共用计数。第一次实锤需 5 次，第二次 3 次，之后每次 2 次；处罚等级按 UUID 存到 `plugins/gediaoAC/combat-punish.yml`，重进服务器不会清零，60 秒处罚也会延续。白名单玩家（`exempt.players` / `exempt.uuids` / `gediaoac.bypass`）既不会被处罚，作为被攻击方时也不会被加无敌帧。
+累计规则：同一检测每秒最多计 1 次，两种违规共用计数。第一次实锤需 5 次，第二次 3 次，之后每次 2 次；处罚等级按 UUID 存到 `plugins/gediaoAC/combat-punish.yml`，重进服务器不会清零，60 秒处罚也会延续。Reach 的无敌帧挂在该玩家自己身上、按目标单独记：只有他的后续攻击会被吞，其他人打这个目标完全不受影响。白名单玩家（`exempt.players` / `exempt.uuids` / `gediaoac.bypass`）既不会被处罚，作为被攻击方时也不会触发这套限制。
 
 `checks.reach.block` / `checks.cps.block` 默认 `false`：攻击正常生效，由处罚接管；设为 `true` 则恢复成直接丢弃违规攻击包。
 
@@ -35,7 +35,7 @@ CPS/Reach 违规不取消攻击包，改为累计后施加 1 分钟处罚：
 ```bash
 cd gediaoAC
 ./build.sh
-# 可用环境变量覆盖：
+# 可用环境变量覆盘：
 # JDK8=/path/to/jdk8 SPIGOT_JAR=/path/to/spigot-1.8.8.jar ./build.sh
 ```
 
@@ -43,12 +43,15 @@ cd gediaoAC
 
 ## 惩罚规则离线模拟
 
-`sim/CombatPunishSim.java` 只驱动 `CombatPunishState`，不需要服务端：
+`sim/CombatPunishSim.java` 只驱动 `CombatPunishState` / `TargetIframeGate` / `Geometry`，不需要服务端：
 
 ```bash
 mkdir -p /tmp/gdsim
-javac -encoding UTF-8 -d /tmp/gdsim sim/CombatPunishSim.java src/main/java/cc/gediaoac/data/CombatPunishState.java
-java -cp /tmp/gdsim CombatPunishSim   # 45 项断言
+javac -encoding UTF-8 -d /tmp/gdsim sim/CombatPunishSim.java \
+  src/main/java/cc/gediaoac/data/CombatPunishState.java \
+  src/main/java/cc/gediaoac/data/TargetIframeGate.java \
+  src/main/java/cc/gediaoac/util/Geometry.java
+java -cp /tmp/gdsim CombatPunishSim   # 63 项断言
 ```
 
 ## 配置
@@ -110,6 +113,7 @@ exempt:
 - 悬空静止（水平 ≤0.02、垂直 ≤0.02）不判 Fly、不拉回；悬空移动/上升按 Fly 处理。
 - NoFall：客户端 `ground=true` 与服务器实际支撑面不符时先挂起，等下一 tick 服务器应用位置后再校验，避免正常落地被误判。
 - Speed/Step/Fly 丢包时更新客户端基线，避免把连续速度包累计成假 Teleport。
+- Reach 对玩家走 C02 包（目标位置历史 + 延迟补偿），对生物在 `EntityDamageByEntityEvent` 里用 NMS 包围盒判定，两者不会重复计次。
 
 ## 测试结论（本机 1.8.8 服务端 + minecraft-protocol 发包）
 
@@ -141,4 +145,6 @@ exempt:
 - 不做 Aim/Rotation/Scaffold/NoSlow/墙与视线检查（按需求排除）。
 - 悬空静止被允许，这是需求；但悬空移动会在 12 tick 后判 Fly。
 - 冰面/粘液块上跳过速度检查，避免合法加速误报。
-- 检测到违规：移动类拉回，CPS 减伤、Reach 延长目标无敌帧，均持续 60 秒；不 ban、不踢出。
+- 检测到违规：移动类拉回，CPS 减伤、Reach 拉长该玩家自己的攻击间隔，均持续 60 秒；不 ban、不踢出。
+- 生物（僵尸/动物/盔甲架等非玩家 LivingEntity）的攻击距离在 EntityDamageByEntityEvent 里判定，判定阈值比玩家多 0.10 容差，因为客户端瞄准的是上一 tick 的生物位置；玩家目标仍走包检测，不会重复计次。
+- 战斗处罚对生物目标同样生效：减伤和 20 tick 攻击间隔都按目标实体单独记。
