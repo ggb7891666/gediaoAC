@@ -60,7 +60,7 @@ java -cp /tmp/gdsim CombatPunishSim   # 70 项断言
 mkdir -p /tmp/gdmove
 javac -encoding UTF-8 -d /tmp/gdmove sim/MovementMathSim.java \
   src/main/java/cc/gediaoac/util/SpeedBudget.java
-java -cp /tmp/gdmove MovementMathSim   # 32 项断言
+java -cp /tmp/gdmove MovementMathSim   # 38 项断言
 ```
 
 ## 配置
@@ -80,7 +80,7 @@ java -cp /tmp/gdmove MovementMathSim   # 32 项断言
 | timer.max-position-packets-3s | 63（超过 94 丢包并拉回） |
 | timer.max-burst-packets | 6 / 100ms（C03/C05 也计入，超过 12 丢包并拉回） |
 | teleport.max-distance / vertical | 3.0 / 2.0（向下 4.5，终端下落 3.85/tick 不误判） |
-| velocity.min-ratio | 0.75（贴墙按 0.60 计） |
+| velocity.min-ratio | 0.75 |
 | velocity.window-ms | 100（加 ping，最多 300） |
 | reach.max-reach | 3.10 |
 | reach.block / cps.block | false（交给 punish.combat） |
@@ -115,21 +115,24 @@ exempt:
 ## 实现要点
 
 - Netty `ChannelDuplexHandler` 注入在 `packet_handler` 之前；入站检查/取消，出站观察 S12/S08/S07。
-- 每 tick 主线程写 `PlayerData` 快照（液体、梯子、载具、allowFlight、药水、冰、粘液、墙、头顶、支撑面高度）；包线程只读快照，不跨线程调 Bukkit API。
+- 每 tick 主线程写 `PlayerData` 快照（液体、梯子、载具、allowFlight、药水、冰、粘液、墙、头顶、支撑面高度）；包线程只读快照，不跨线程调 Bukkit API。实体位置也由主线程每 tick 发布一份不可变快照，供包线程的右键距离使用。
 - 不使用 C0F 事务确认、不使用 S32 面包、不用 `ping <= 0` 门控，因此交易/延迟类 Disabler 无效。
 - 无位置包（C03 flying / C05 look）只更新朝向：不写 `onGround`、不碰 `airTicks/groundTicks/takeoffY`，也不参与 NoFall 判定。它计入 100ms burst 并把 `lastMoveNanos` 往前推，所以 `C04(ground=false)+C03(ground=true)` 这种组合既冻不住滞空时间，也换不到 3 tick 的 dt 补贴。
 - 丢包不推进基线：被判 Speed/Step/Fly 的包会被取消，服务端位置没变，所以 `d.x/d.y/d.z` 保持在上一个被接受的位置，直到拉回、传送或客户端自己回到合法位置。旧版边丢边推进基线的写法会让后续 `dh` 相对客户端计算，判据全部失真。
-- 速度预算按时间折算，并用"信用桶"结算：每个包按 `dtMs/50`（0.05~3 tick）补充 `(base+0.03)*t` 的额度，移动多少扣多少，上限 12 tick。包率不再换距离——10ms 一包和 50ms 一包每秒都只有 `(base+0.03)*20` ≈ 7.4 格；600ms 延迟后一次性到达的补发包由桶内额度吸收，不会被当成加速。
-- Timer 现在有后果：100ms 突发超过 2 倍阈值、或 3 秒位置包超过 1.5 倍阈值时直接丢包并拉回（只拉回，不 ban/kick）。旧版 Timer 只发告警，包率等于白送的速度乘数。
-- 液体/梯子不再整段跳过速度检查：给 `max-speed * 1.8` 的额度上限（约 12 格/秒），只能防"每包 2.99 格"的贴脸飞行，正常游泳/爬梯不受影响。载具与 allowFlight 仍跳过（位移由容器实体驱动）。
+- 速度预算按时间折算，并用"信用桶"结算：每个包按 `dtMs/50`（0.002~3 tick）补充 `(base+0.03)*t` 的额度，移动多少扣多少，上限 12 tick。包率不再换距离——1ms 一包、10ms 一包和 50ms 一包每秒都只有 `(base+0.03)*20` ≈ 7.4 格；600ms 延迟后一次性到达的补发包由桶内额度吸收，不会被当成加速。下限定成 0.002 tick（0.1ms）而不是 0.05 tick：后者在 1ms 一包时每包白送 2.5ms 额度，1000 包/秒能跑出 18.5 格/秒。
+- 单包最多只能花 6 tick 的额度（`spendCap = base*6 + 0.3`，默认 2.34 格）：攒满 12 tick 信用（4.4 格）再一次性瞬移会超过 `teleport.max-distance 3.0`，等于让 Teleport 形同虚设；2.34 格仍能吸收 600ms 客户端卡顿后的 1.68 格补发。
+- Timer 现在有后果：100ms 突发超过 2 倍阈值、或 3 秒位置包超过 1.5 倍阈值时直接丢包并拉回（只拉回，不 ban/kick）。旧版 Timer 只发告警，包率等于白送的速度乘数。队列只按时间裁剪（100ms / 3s 窗口），另加 40 / 400 的硬上限防止内存膨胀；上一版先按 63 裁队列再拿 94 当阈值，峰值永远到不了阈值，两个 enforce 分支都是死代码。被 Timer 丢弃的包同样不推进基线，所以下一包报的是"整段距离 / 整段时间"，比例仍然诚实，不会把一次丢包变成一串假 Speed。
+- 液体/梯子不再整段跳过速度检查：给 `max-speed * 1.8` 的额度上限（约 12 格/秒），只能防"每包 2.99 格"的贴脸飞行，正常游泳/爬梯不受影响；额度同样乘药水系数，速度药水在水里不会被误判。
+- 冰面不再整段跳过：给 1.0/tick 的上限（冰上冲刺跳的真实峰值约 0.9），既能拦住"冰上 + Scaffold 一路滑 60 格/秒"，也不会误伤正常滑行。
+- 载具只告警不丢包：船上位移由容器实体驱动，超过 `2.8/tick` 时计入 Speed 告警但不拉回，同时把速度信用压回 `max-speed`，防止下车瞬间用攒下的额度冲刺。
 - hover 只在 `py - takeoffY <= max-jump-height` 时成立，0.02/tick 的无限爬升会在 1.35 格后退出 hover 并被 Fly 判掉。
-- 史莱姆只豁免"真实落地弹起后 200ms 内的垂直判定"（`slimeBounceUntil`），水平速度照常进 Speed，史莱姆柱不再能一路爬。冰面仍然只跳过 Speed。
+- 史莱姆只豁免"真实落地弹起后 200ms 内的垂直判定"（`slimeBounceUntil`），水平速度照常进 Speed，史莱姆柱不再能一路爬。
 - 击退窗口贴墙/顶头不再整窗豁免，改成把 `min-ratio` 乘 0.8（0.60 时贴墙只要 45% 位移就能过，站着靠墙能砍掉一半击退）；`required` 用 `preSpeed*0.5 + h*ratio`（原版击退会先把击退前速度减半，按全额算会误伤疾跑被击的人）。
 - Reach 的延迟补偿只对 `ping >= 100ms` 的玩家开启（取最近 2 tick 的最小值）；干净连接只用最新位置，不能瞄着上一 tick 的旧位置白拿 0.28 格。阈值从 60ms 提高，是因为 `ping` 来自客户端回的 KeepAlive，拖慢应答就能自己顶上去，100ms 的输入延迟才是真代价。
 - 服务端传送（S08）只接受落在目标 0.75 格内的回包：1.5 格时每次重生/传送门/珍珠都白送一段位移外加一次全状态清零，SkyWars 一局能白拿十几次。
-- `C02 UseEntity` 区分动作：只有 `ATTACK` 进 reach，`INTERACT/INTERACT_AT` 按 NMS 包围盒量距离，超过 5 格判 BadPackets 并取消（隔 30 格点盔甲架、穿墙开村民、远程上马都走这里）。服务端原版只对部分实体的 INTERACT 做 3 格校验。
-- CPS 的 1 秒窗口不再被 `allow-flight` 门控：飞行时打人不入窗口，落地就能立刻爆一轮；现在照常记录，只在飞行状态不判罚。
-- 生物 Reach 不再豁免载具（坐船打怪曾完全不查距离），并且不再 `ignoreCancelled`，被其他插件取消的伤害也会量一次距离。
+- `C02 UseEntity` 区分动作：只有 `ATTACK` 进 reach，`INTERACT/INTERACT_AT` 超过 4 格判 BadPackets 并取消（隔 30 格点盔甲架、穿墙开村民、远程上马都走这里）。距离是拿包线程读主线程每 tick 发布的实体位置快照算的，不再在 Netty 线程里解引用 `World.entityList`。服务端原版只对部分实体的 INTERACT 做 3 格校验。
+- CPS 的 1 秒窗口在 `allow-flight` 期间直接清空：飞行时打人不入窗口，落地也不会被空中攒下的点击补一刀，同时避免了"飞行时攒点击、落地瞬间爆发"的玩法。
+- 生物 Reach 不再豁免载具（坐船打怪曾完全不查距离），并且不再 `ignoreCancelled`，被其他插件取消的伤害也会量一次距离；但被取消的伤害只出告警，不计入战斗处罚，避免领地/出生点保护把正常玩家打成减伤。
 - 基线每 tick 跟服务端位置做一次对齐：`PlayerTeleportEvent` 之外的传送（登录时的出生修正直接发 S08、插件直接写 `PlayerConnection`）看不到 S08 时，旧版会一直用登录前的位置当基线，玩家一出生就被判 Teleport 并卡住；现在偏差超过 2 格就采用服务端位置并清空空中/速度状态。服务端只会被我们接受或取消的位置包移动，所以这条不会给作弊者让路。
 - Teleport 向下单独用 `max-down 4.5`：1.8 终端下落 3.85/tick，旧版 `|dy| > 2.0` 会让正常跳伞/掉坑必挂并拉回。
 - 违规计数是滑动窗口：每次 flag 都会把窗口起点往前推，玩家停手后 VL 会自然消退，不会在"可拉回"状态里滞留满 60 秒。
@@ -150,18 +153,24 @@ exempt:
 | 站在箱子（0.875）/上、下半砖上 ground=true | 无 NoFall（按真实碰撞箱取支撑面） |
 | 空中伪造 ground=true（NoFall） | NoFall（下一 tick 校验后告警） |
 | C04(ground=false)+C03(ground=true) 逐 tick 上升 0.10 | Fly（air=9 rise=0.90），滞空时间不再被冻结 |
-| 悬停 0.02/tick 慢爬 | Fly（air=69 rise=1.36，超过 1.35 后退出 hover） |
+| 悬停 0.02/tick 慢爬 | Fly（air=68 rise=1.36，超过 1.35 后退出 hover） |
 | 80ms 一包、每包 0.60 格 | Speed（3.000>1.050 起，之后持续） |
 | 悬空上升 0.1/tick | Fly（air=9, dy=0.10） |
 | ground=true 欺骗 + 悬空横移 0.13 | Fly（air=13） |
 | 速度 0.65/tick | Speed（0.650>0.390） |
 | 单包水平 12 格 | Teleport（d=12.00） |
-| 100 包/秒、每包 0.37 格 | Speed（0.370>0.053），不再有 37 格/秒 |
+| 100 包/秒、每包 0.37 格 | Speed（0.370>0.068），不再有 37 格/秒 |
+| 1000 包/秒、每包 0.0185 格 | Timer burst + Speed（0.185>0.075），1ms 下限不再送额度 |
+| 攒满信用后单包瞬移 3 格 | 超过单包上限 2.34，判 Speed 而不是放行 |
+| 冰面滑行 0.90/tick × 40 tick | 无 Speed（上限 1.0/tick） |
+| 冰面 1.40/tick | Speed（1.400>1.000 ice） |
+| 对 120 格外实体右键 | BadPackets（interact d=120.82），快照在包线程只读 |
 | 600ms 停顿后 12 包补发 | 无 Speed（只有 Timer burst 告警） |
 | 对 42 格外的实体右键 | BadPackets（interact d=42.01） |
 | 对不存在的实体 id 右键 | 无告警 |
-| 3 秒 180 个位置包 | Timer（>63/3s） |
-| 100ms 8 个位置包 | Timer burst（7/100ms） |
+| 近距右键（1.8 格） | 无告警 |
+| 3 秒 180 个位置包 | Timer（94/3s 起 enforce，丢包 + 拉回） |
+| 100ms 8 个位置包 | Timer burst（告警 6/100ms，12 起 enforce） |
 | Step 0.8 | Step（dy=0.800） |
 | 攻击距离 3.5 格 | 不判 Reach |
 | 攻击距离 3.6 格（最近箱距 3.200） | Reach（3.200>3.10） |
@@ -177,8 +186,8 @@ exempt:
 - 没有 Grim 的完整 prediction 引擎：低于 0.34/tick 的慢速、悬空 1.35 格以内的 0.02/tick 漂移、超过 25% 的部分反击退不会判定。
 - 不做 Aim/Rotation/Scaffold/NoSlow/墙与视线检查（按需求排除）。
 - 悬空静止被允许，这是需求；但只在起跳高度 1.35 格以内算悬停，之后无论是横移还是 0.02/tick 的慢爬都会判 Fly。
-- 冰面跳过速度检查（冰上本来就滑）；粘液块只豁免落地弹起后 200ms 的垂直判定，水平仍走 Speed。
-- 液体/梯子的速度上限是走路的 1.8 倍，比正常游泳宽松：这里只堵"每包 2.99 格"，不做精确的水流模拟。
+- 冰面给 1.0/tick 上限而不是完全豁免（真实滑行峰值 0.9）；粘液块只豁免落地弹起后 200ms 的垂直判定，水平仍走 Speed。
+- 载具速度只告警不拉回（船/矿车位移由容器实体驱动）；超过 2.8/tick 会记 Speed 告警。
 - 检测到违规：移动类拉回（丢包后服务端基线不动，客户端会被反复判到直到拉回），CPS 减伤、Reach 拉长该玩家自己的攻击间隔，均持续 60 秒；不 ban、不踢出。
 - 生物（僵尸/动物/盔甲架等非玩家 LivingEntity）的攻击距离在 EntityDamageByEntityEvent 里判定，判定阈值比玩家多 0.10 容差，因为客户端瞄准的是上一 tick 的生物位置；玩家目标仍走包检测，不会重复计次。
 - 战斗处罚对生物目标同样生效：减伤和 20 tick 攻击间隔都按目标实体单独记。
