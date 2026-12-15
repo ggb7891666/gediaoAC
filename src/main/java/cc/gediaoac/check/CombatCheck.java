@@ -26,7 +26,7 @@ public final class CombatCheck {
 
         boolean cancel = false;
 
-        if (st.cpsEnabled && !d.allowFlight && !d.inVehicle) {
+        if (st.cpsEnabled && !d.allowFlight) {
             d.attackTimes.addLast(now);
             while (true) {
                 Long head = d.attackTimes.peekFirst();
@@ -40,10 +40,13 @@ public final class CombatCheck {
             }
         }
 
-        if (st.reachEnabled && !d.allowFlight && !d.inVehicle) {
+        if (st.reachEnabled && !d.allowFlight) {
             PlayerData target = plugin.dataByEntityId(targetEntityId);
-            if (target != null && !target.exempt && !target.inVehicle && !target.dead && target.history.size() > 0) {
-                int count = Math.max(1, st.reachLagCompTicks + 1);
+            if (target != null && !target.exempt && !target.dead && target.history.size() > 0) {
+                // Lag compensation only for players that actually have lag: on a clean
+                // connection the newest position is used, so nobody can aim at where the
+                // target stood one tick ago and get a free 0.28 blocks.
+                int count = d.ping < 60 ? 1 : Math.max(1, st.reachLagCompTicks + 1);
                 double[] xs = new double[count];
                 double[] ys = new double[count];
                 double[] zs = new double[count];

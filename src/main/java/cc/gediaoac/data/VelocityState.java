@@ -13,11 +13,12 @@ public final class VelocityState {
     public volatile double maxHorizontal;
     public volatile double maxRise;
     public volatile double preSpeed;
-    public volatile boolean exempt;
+    /** True when the knockback was fired into a wall/ceiling: reduced ratio, not a free pass. */
+    public volatile boolean wallContact;
     public volatile double pingCompensationNanos;
 
     public synchronized void begin(double vx, double vy, double vz, long now, long windowNanos,
-                                   double preSpeed, boolean exempt) {
+                                   double preSpeed, boolean wallContact) {
         this.vx = vx;
         this.vy = vy;
         this.vz = vz;
@@ -26,7 +27,7 @@ public final class VelocityState {
         this.maxHorizontal = 0D;
         this.maxRise = 0D;
         this.preSpeed = preSpeed;
-        this.exempt = exempt;
+        this.wallContact = wallContact;
         this.pending = true;
     }
 
@@ -46,6 +47,6 @@ public final class VelocityState {
         vx = vy = vz = 0D;
         maxHorizontal = 0D;
         maxRise = 0D;
-        exempt = false;
+        wallContact = false;
     }
 }

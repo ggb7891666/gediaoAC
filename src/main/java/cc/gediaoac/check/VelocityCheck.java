@@ -65,14 +65,19 @@ public final class VelocityCheck {
         long now = System.nanoTime();
         if (!d.velocity.expired(now)) return;
 
-        if (d.velocity.exempt || d.inLiquid || d.onLadder || d.inVehicle || d.allowFlight) {
+        if (d.inLiquid || d.onLadder || d.inVehicle || d.allowFlight) {
             d.velocity.reset();
             return;
         }
 
         double h = Geometry.horizontal(d.velocity.vx, d.velocity.vz);
+        // A wall/ceiling only eats part of the knockback, so it lowers the ratio instead of
+        // skipping the whole window (back-to-wall knockback used to be a free pass).
+        double ratio = d.velocity.wallContact ? st.velocityMinRatio * 0.60D : st.velocityMinRatio;
         if (h >= st.velocityMinKnockback) {
-            double required = d.velocity.preSpeed + h * st.velocityMinRatio;
+            // Vanilla halves the pre-knockback motion before adding the impulse, so counting
+            // the full previous speed over-required on sprinting victims and let still ones by.
+            double required = d.velocity.preSpeed * 0.50D + h * ratio;
             if (d.velocity.maxHorizontal < required) {
                 plugin.alerts().flag(d, "Velocity", String.format("h=%.3f/%.3f", d.velocity.maxHorizontal, required));
             }
