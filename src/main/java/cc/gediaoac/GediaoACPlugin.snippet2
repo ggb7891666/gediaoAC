@@ -1,4 +1,0 @@
-        d.teleportUntil = now + 300_000_000L;
-        d.teleportWindowFlagged = false;
-        d.clearMovementState();
-        d.lastMoveNanos = now;
