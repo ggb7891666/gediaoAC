@@ -76,6 +76,12 @@ public final class PlayerData {
     public final TargetIframeGate reachIframes = new TargetIframeGate();
 
     public volatile double speedBuffer;
+    /**
+     * Movement credit in blocks. Refilled by elapsed time, spent by horizontal distance, capped
+     * at {@code SpeedBudget.creditCap(base)}. Keeping it per player is what makes the budget
+     * independent of the packet rate: a burst is paid for by the time it covers, not forgiven.
+     */
+    public volatile double speedCredit = 3.0D;
 
     public final ConcurrentLinkedDeque<Long> positionPackets = new ConcurrentLinkedDeque<Long>();
     public final ConcurrentLinkedDeque<Long> burstPackets = new ConcurrentLinkedDeque<Long>();
@@ -130,6 +136,9 @@ public final class PlayerData {
             v.windowMs = windowMs;
             v.prune(nowMs);
             v.times.addLast(nowMs);
+            // A 100 packets/s client can push thousands of flags into a 60 s window; the level
+            // only ever needs to say "far past the setback threshold", so cap the queue.
+            while (v.times.size() > 4096) v.times.pollFirst();
             v.lastFlagMs = nowMs;
             v.count = v.times.size();
             return v.count;
@@ -170,6 +179,7 @@ public final class PlayerData {
         lastDeltaY = 0D;
         lastDeltaH = 0D;
         speedBuffer = 0D;
+        speedCredit = 1.0D;
         pendingNoFallY = Double.NaN;
         pendingNoFallNanos = 0L;
         slimeBounceUntil = 0L;
