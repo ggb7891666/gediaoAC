@@ -1,6 +1,6 @@
 name: gediaoAC
 main: cc.gediaoac.GediaoACPlugin
-version: 1.1.1
+version: 1.2.0
 author: Gediao
 description: "Minimal 1.8.8 HvH anticheat: movement, nofall, velocity, bad packets, timer, teleport, reach 3.1, CPS 15"
 commands:
