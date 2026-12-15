@@ -52,8 +52,8 @@ checks:
     max-step: 0.65
   timer:
     enabled: true
-    max-position-packets-3s: 63   # 原版 60，超过告警；超过 94（1.5 倍）丢包并拉回
-    max-burst-packets: 6          # 100ms 内超过该数量告警；超过 12 直接丢包并拉回
+    max-position-packets-3s: 63   # 原版 60，超过告警；超过 94（1.5 倍）丢包并拉回（告警 1s 节流）
+    max-burst-packets: 6          # 100ms 内超过该数量告警；超过 12 直接丢包并拉回（告警 500ms 节流）
     burst-window-ms: 100
   teleport:
     enabled: true

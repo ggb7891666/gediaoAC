@@ -26,16 +26,18 @@ public final class CombatCheck {
 
         boolean cancel = false;
 
-        if (st.cpsEnabled) {
-            // Always record: gating the window on allow-flight let a client fly, burst clicks,
-            // land with an empty window and burst again.
+        if (st.cpsEnabled && d.allowFlight) {
+            // Creative/staff flight is not judged, but the window must not survive the landing:
+            // clicks made in the air used to fire the moment allow-flight dropped.
+            d.attackTimes.clear();
+        } else if (st.cpsEnabled) {
             d.attackTimes.addLast(now);
             while (true) {
                 Long head = d.attackTimes.peekFirst();
                 if (head == null || now - head < 1_000_000_000L) break;
                 d.attackTimes.pollFirst();
             }
-            if (!d.allowFlight && d.attackTimes.size() > st.maxCps) {
+            if (d.attackTimes.size() > st.maxCps) {
                 plugin.alerts().flag(d, "CPS", d.attackTimes.size() + " attacks/1s");
                 plugin.combatPunish().onFlag(d, "CPS");
                 if (st.cpsBlock) cancel = true;

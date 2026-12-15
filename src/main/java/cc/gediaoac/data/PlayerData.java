@@ -80,8 +80,11 @@ public final class PlayerData {
      * Movement credit in blocks. Refilled by elapsed time, spent by horizontal distance, capped
      * at {@code SpeedBudget.creditCap(base)}. Keeping it per player is what makes the budget
      * independent of the packet rate: a burst is paid for by the time it covers, not forgiven.
+     * Starts at zero: a fresh join must not hand out free distance, and a setback clears it.
      */
-    public volatile double speedCredit = 3.0D;
+    public volatile double speedCredit;
+    /** Last Timer alert time, so a 200 packets/s client does not print one line per packet. */
+    public volatile long timerFlagNanos;
 
     public final ConcurrentLinkedDeque<Long> positionPackets = new ConcurrentLinkedDeque<Long>();
     public final ConcurrentLinkedDeque<Long> burstPackets = new ConcurrentLinkedDeque<Long>();
@@ -179,7 +182,8 @@ public final class PlayerData {
         lastDeltaY = 0D;
         lastDeltaH = 0D;
         speedBuffer = 0D;
-        speedCredit = 1.0D;
+        // A setback must not refund distance: 1.0 here let every pull-back pay for one free block.
+        speedCredit = 0D;
         pendingNoFallY = Double.NaN;
         pendingNoFallNanos = 0L;
         slimeBounceUntil = 0L;
