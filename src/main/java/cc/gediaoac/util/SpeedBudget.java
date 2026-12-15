@@ -17,14 +17,20 @@ public final class SpeedBudget {
     /** Shortest span credited to one packet. A 1 ms packet earns 1 ms, not 2.5 ms. */
     public static final double MIN_DT_TICKS = 0.002D;
 
-    /** Longest span credited to one packet (a 150 ms gap already covers three ticks). */
-    public static final double MAX_DT_TICKS = 3.0D;
+    /**
+     * Longest span a packet is credited for. A client that froze for 600 ms delivers that much
+     * real distance in one burst, so the refill has to cover the whole stall, not a single tick.
+     */
+    public static final double MAX_DT_TICKS = 12.0D;
+
+    /** Spend limit covers at most three ticks of time plus one, so a long gap cannot be a blink. */
+    public static final double MAX_SPEND_TICKS = 3.0D;
 
     /** Credit ceiling in ticks: absorbs a ~600 ms lag burst, too small to fund sustained speed. */
     public static final double CREDIT_TICKS = 12.0D;
 
-    /** Most credit one packet may spend, so a banked pool cannot be cashed in as a 3 block jump. */
-    public static final double SPEND_TICKS = 6.0D;
+    /** Ticks of budget one packet may spend on top of the time it covers. */
+    public static final double SPEND_TICKS = 1.0D;
 
     private SpeedBudget() {
     }
@@ -44,9 +50,13 @@ public final class SpeedBudget {
         return refill(base, dtMs);
     }
 
-    /** Instantaneous spend limit for one packet; below the 3.0 teleport distance on purpose. */
-    public static double spendCap(double base) {
-        return base * SPEND_TICKS + 0.30D;
+    /**
+     * Instantaneous spend limit for one packet: the budget for the time it covers plus one tick,
+     * never a fixed per-packet amount. A per-packet cap let two packets 100 ms apart move 4.68
+     * blocks while both the speed and the 3.0 teleport check passed, which is a blink.
+     */
+    public static double spendCap(double base, long dtMs) {
+        return base * (Math.min(dtTicks(dtMs), MAX_SPEND_TICKS) + SPEND_TICKS);
     }
 
     /** Ceiling of stored credit, so a burst cannot bank more than a short lag spike. */
