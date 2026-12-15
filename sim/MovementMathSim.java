@@ -42,7 +42,8 @@ public final class MovementMathSim {
         check("dt: 20ms is 0.4 ticks, not a whole tick", Math.abs(SpeedBudget.dtTicks(20L) - 0.4D) < 1e-9);
         check("dt: 5ms is 0.1 ticks", Math.abs(SpeedBudget.dtTicks(5L) - 0.1D) < 1e-9);
         check("dt: 1ms is 0.02 ticks, not 0.05", Math.abs(SpeedBudget.dtTicks(1L) - 0.02D) < 1e-9);
-        check("dt: long gap clamps at three ticks", SpeedBudget.dtTicks(900L) == 3.0D);
+        check("dt: long gap clamps at twelve ticks", SpeedBudget.dtTicks(900L) == 12.0D);
+        check("dt: a 600 ms stall is twelve ticks", SpeedBudget.dtTicks(600L) == 12.0D);
     }
 
     private static void perPacketBudget() {
@@ -86,8 +87,7 @@ public final class MovementMathSim {
             double cap = SpeedBudget.creditCap(BASE);
             if (credit > cap) credit = cap;
             credit += SpeedBudget.refill(BASE, dt);
-            if (credit > cap * 1.5D) credit = cap * 1.5D;
-            double spend = Math.min(credit, SpeedBudget.spendCap(BASE));
+            double spend = Math.min(credit, SpeedBudget.spendCap(BASE, dt));
             if (dh > spend) {
                 buffer += dh - spend;
                 credit = 0.0D;
@@ -122,8 +122,7 @@ public final class MovementMathSim {
             double cap = SpeedBudget.creditCap(BASE);
             if (credit > cap) credit = cap;
             credit += SpeedBudget.refill(BASE, dt);
-            if (credit > cap * 1.5D) credit = cap * 1.5D;
-            double spend = Math.min(credit, SpeedBudget.spendCap(BASE));
+            double spend = Math.min(credit, SpeedBudget.spendCap(BASE, dt));
             if (dh > spend) {
                 buffer += dh - spend;
                 credit = 0.0D;
@@ -138,9 +137,11 @@ public final class MovementMathSim {
 
     /** A banked pool must not be spendable as one instant jump. */
     private static void spendCapKeepsJumpsSmall() {
-        check("spend: one packet may spend at most 2.34", Math.abs(SpeedBudget.spendCap(BASE) - 2.34D) < 1e-9);
-        check("spend: the cap sits below teleport.max-distance 3.0", SpeedBudget.spendCap(BASE) < 3.0D);
-        check("spend: a 600 ms client stall (1.68) still fits", SpeedBudget.spendCap(BASE) > 1.68D);
+        check("spend: 50 ms may spend 0.68", Math.abs(SpeedBudget.spendCap(BASE, 50L) - 0.68D) < 1e-9);
+        check("spend: a long gap is still capped at four ticks", Math.abs(SpeedBudget.spendCap(BASE, 600L) - 1.36D) < 1e-9);
+        check("spend: two 50 ms packets stay under the 3.0 teleport line",
+                2 * SpeedBudget.spendCap(BASE, 50L) < 3.0D);
+        check("spend: the old per-packet 2.34 cap would have allowed 4.68", 2 * 2.34D > 3.0D);
     }
 
     /** Sprinting on a clean 20 ticks/s connection must never drain the credit. */
@@ -185,8 +186,7 @@ public final class MovementMathSim {
             double cap = SpeedBudget.creditCap(base);
             if (credit > cap) credit = cap;
             credit += SpeedBudget.refill(base, dtMs);
-            if (credit > cap * 1.5D) credit = cap * 1.5D;
-            double spend = Math.min(credit, SpeedBudget.spendCap(base));
+            double spend = Math.min(credit, SpeedBudget.spendCap(base, dtMs));
             if (dh > spend) {
                 buffer += dh - spend;
                 credit = 0.0D;
