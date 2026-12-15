@@ -14,6 +14,7 @@ public final class MovementMathSim {
     private static final double AIR = 0.37D;       // air tier, 1-4 ticks after take-off
     private static final double MAX_JUMP = 1.35D;  // checks.fly.max-jump-height
     private static final double MAX_DOWN = 4.5D;   // checks.teleport.max-down
+    private static final double BUFFER = 0.10D;    // checks.movement.buffer
 
     private static int passed;
     private static int failed;
@@ -22,7 +23,9 @@ public final class MovementMathSim {
         dtTicks();
         perPacketBudget();
         cadenceHasNoBonus();
-        jitterTolerance();
+        creditDrainsAtPacketRate();
+        creditSurvivesLagBurst();
+        legitSprintKeepsCredit();
         teleportFall();
         hoverClimb();
         System.out.println();
@@ -35,41 +38,105 @@ public final class MovementMathSim {
         check("dt: 80ms is 1.6 ticks", Math.abs(SpeedBudget.dtTicks(80L) - 1.6D) < 1e-9);
         check("dt: 100ms is two ticks", SpeedBudget.dtTicks(100L) == 2.0D);
         check("dt: 150ms is three ticks", SpeedBudget.dtTicks(150L) == 3.0D);
-        check("dt: fast packets never go below one tick", SpeedBudget.dtTicks(20L) == 1.0D);
+        check("dt: 20ms is 0.4 ticks, not a whole tick", Math.abs(SpeedBudget.dtTicks(20L) - 0.4D) < 1e-9);
+        check("dt: 5ms is 0.1 ticks", Math.abs(SpeedBudget.dtTicks(5L) - 0.1D) < 1e-9);
         check("dt: long gap clamps at three ticks", SpeedBudget.dtTicks(900L) == 3.0D);
     }
 
     private static void perPacketBudget() {
-        check("budget: 50ms allows 0.370", Math.abs(SpeedBudget.allowed(BASE, 50L) - 0.370D) < 1e-9);
-        check("budget: 80ms allows 0.574", Math.abs(SpeedBudget.allowed(BASE, 80L) - 0.574D) < 1e-9);
-        check("budget: 80ms is no longer rounded to 0.710", SpeedBudget.allowed(BASE, 80L) < 0.710D - 0.10D);
-        check("budget: sprint-jump window allows 0.510", Math.abs(SpeedBudget.allowed(JUMP, 50L) - 0.510D) < 1e-9);
-        check("budget: air tier allows 0.400", Math.abs(SpeedBudget.allowed(AIR, 50L) - 0.400D) < 1e-9);
+        check("budget: 50ms allows 0.370", Math.abs(SpeedBudget.refill(BASE, 50L) - 0.370D) < 1e-9);
+        check("budget: 80ms allows 0.592", Math.abs(SpeedBudget.refill(BASE, 80L) - 0.592D) < 1e-9);
+        check("budget: 80ms is still below the old 0.710", SpeedBudget.refill(BASE, 80L) < 0.710D - 0.10D);
+        check("budget: sprint-jump window allows 0.510", Math.abs(SpeedBudget.refill(JUMP, 50L) - 0.510D) < 1e-9);
+        check("budget: air tier allows 0.400", Math.abs(SpeedBudget.refill(AIR, 50L) - 0.400D) < 1e-9);
+        check("budget: allowed() stays an alias of refill()",
+                SpeedBudget.allowed(BASE, 80L) == SpeedBudget.refill(BASE, 80L));
     }
 
-    /** The exploit: slower packets used to buy more distance per second than 20 packets/s. */
+    /** The exploit: faster packets used to multiply the per-second budget. */
     private static void cadenceHasNoBonus() {
         double at50 = SpeedBudget.throughput(BASE, 50L);
         double at80 = SpeedBudget.throughput(BASE, 80L);
-        double at100 = SpeedBudget.throughput(BASE, 100L);
-        double at150 = SpeedBudget.throughput(BASE, 150L);
+        double at10 = SpeedBudget.throughput(BASE, 10L);
+        double at5 = SpeedBudget.throughput(BASE, 5L);
         check("cadence: 20 packets/s sustains 7.40 b/s", Math.abs(at50 - 7.40D) < 1e-9);
-        check("cadence: 80ms sustains 7.175 b/s", Math.abs(at80 - 7.175D) < 1e-9);
-        check("cadence: 80ms is not faster than 50ms", at80 <= at50 + 1e-9);
-        check("cadence: 100ms is not faster than 50ms", at100 <= at50 + 1e-9);
-        check("cadence: 150ms is not faster than 50ms", at150 <= at50 + 1e-9);
-        // Old rounding: 80ms -> 2 ticks -> 0.71 per packet -> 8.875 b/s.
-        double old = BASE * Math.round(80.0D / 50.0D) + 0.03D;
-        check("cadence: old rounding gave 0.710 per packet", Math.abs(old - 0.710D) < 1e-9);
-        check("cadence: new budget is 19% lower at 80ms", SpeedBudget.allowed(BASE, 80L) < old * 0.85D);
+        check("cadence: 80ms sustains the same 7.40 b/s", Math.abs(at80 - at50) < 1e-6);
+        check("cadence: 100 packets/s sustains 7.40 b/s, not 37", Math.abs(at10 - at50) < 1e-6);
+        check("cadence: 200 packets/s sustains 7.40 b/s", Math.abs(at5 - at50) < 1e-6);
+        // Old formula: constant 0.03 per packet plus a 1.0 tick floor.
+        double old10 = (BASE * 1.0D + 0.03D) * 100.0D;
+        check("cadence: the old formula gave 37 b/s at 100 packets/s", Math.abs(old10 - 37.0D) < 1e-9);
     }
 
-    /** Normal 20/s cadence with jitter must keep its full per-tick budget. */
-    private static void jitterTolerance() {
-        check("jitter: 45ms keeps one tick", SpeedBudget.dtTicks(45L) == 1.0D);
-        check("jitter: 55ms is 1.1 ticks", Math.abs(SpeedBudget.dtTicks(55L) - 1.1D) < 1e-9);
-        check("jitter: 55ms allows 0.404", Math.abs(SpeedBudget.allowed(BASE, 55L) - 0.404D) < 1e-9);
-        check("jitter: one 100ms hiccup allows 0.710", Math.abs(SpeedBudget.allowed(BASE, 100L) - 0.710D) < 1e-9);
+    /**
+     * A 100 packets/s client sending 0.37 blocks per packet drains the credit within ~20 packets,
+     * i.e. the buffer crosses the flag threshold long before a second has passed.
+     */
+    private static void creditDrainsAtPacketRate() {
+        double credit = SpeedBudget.creditCap(BASE);
+        double buffer = 0.0D;
+        int flaggedAt = -1;
+        for (int packet = 1; packet <= 100; packet++) {
+            long dt = 10L;
+            double dh = 0.37D; // 37 blocks/s, the old exploit value
+            double cap = SpeedBudget.creditCap(BASE);
+            if (credit > cap) credit = cap;
+            credit += SpeedBudget.refill(BASE, dt);
+            if (credit > cap * 1.5D) credit = cap * 1.5D;
+            if (dh > credit) {
+                buffer += dh - credit;
+                credit = 0.0D;
+                if (buffer > BUFFER && flaggedAt < 0) flaggedAt = packet;
+            } else {
+                credit -= dh;
+                buffer *= 0.7D;
+            }
+        }
+        check("credit: 100 packets/s at 0.37 is flagged within 25 packets", flaggedAt > 0 && flaggedAt <= 25);
+        check("credit: the flag comes in under a second", flaggedAt * 10 <= 1000);
+
+        double move50 = simulate(BASE, 50L, 0.2806D, 40);   // honest sprint, 2 s
+        double move10 = simulate(BASE, 10L, 0.185D, 200);   // 37 b/s at 100 packets/s, 2 s
+        check("credit: honest sprint never flags", move50 < 0.0D);
+        check("credit: 37 b/s is flagged", move10 >= 0.0D);
+    }
+
+    /** A 600 ms stall then a burst of packets must not be mistaken for speed. */
+    private static void creditSurvivesLagBurst() {
+        double credit = SpeedBudget.creditCap(BASE);
+        double buffer = 0.0D;
+        int flagged = 0;
+        // 600 ms without packets, then 12 packets (0.28 each) delivered back to back.
+        for (int i = 0; i < 12; i++) {
+            long dt = i == 0 ? 600L : 1L;
+            double dh = 0.28D;
+            double cap = SpeedBudget.creditCap(BASE);
+            if (credit > cap) credit = cap;
+            credit += SpeedBudget.refill(BASE, dt);
+            if (credit > cap * 1.5D) credit = cap * 1.5D;
+            if (dh > credit) {
+                buffer += dh - credit;
+                credit = 0.0D;
+                if (buffer > BUFFER) flagged++;
+            } else {
+                credit -= dh;
+                buffer *= 0.7D;
+            }
+        }
+        check("lag: a 600 ms stall plus 12 catch-up packets is not flagged", flagged == 0);
+    }
+
+    /** Sprinting on a clean 20 ticks/s connection must never drain the credit. */
+    private static void legitSprintKeepsCredit() {
+        double credit = SpeedBudget.creditCap(BASE);
+        double low = Double.MAX_VALUE;
+        for (int i = 0; i < 200; i++) {
+            credit += SpeedBudget.refill(BASE, 50L);
+            credit -= 0.2806D;
+            if (credit > SpeedBudget.creditCap(BASE)) credit = SpeedBudget.creditCap(BASE);
+            low = Math.min(low, credit);
+        }
+        check("legit: sprint keeps at least one tick of credit", low >= 0.3D);
     }
 
     private static void teleportFall() {
@@ -91,6 +158,27 @@ public final class MovementMathSim {
         double dy = 0.02D;
         double dh = 0.0D;
         return dh <= 0.02D && Math.abs(dy) <= 0.02D && rise <= MAX_JUMP;
+    }
+
+    /** @return the packet index of the first flag, or -1. */
+    private static double simulate(double base, long dtMs, double dh, int packets) {
+        double credit = SpeedBudget.creditCap(base);
+        double buffer = 0.0D;
+        for (int packet = 1; packet <= packets; packet++) {
+            double cap = SpeedBudget.creditCap(base);
+            if (credit > cap) credit = cap;
+            credit += SpeedBudget.refill(base, dtMs);
+            if (credit > cap * 1.5D) credit = cap * 1.5D;
+            if (dh > credit) {
+                buffer += dh - credit;
+                credit = 0.0D;
+                if (buffer > BUFFER) return packet;
+            } else {
+                credit -= dh;
+                buffer *= 0.7D;
+            }
+        }
+        return -1.0D;
     }
 
     private static void check(String name, boolean ok) {
