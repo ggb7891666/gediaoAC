@@ -12,7 +12,7 @@ alerts:
 
 punish:
   setback: true          # 移动类违规只拉回，不 ban、不踢出
-  violation-window-seconds: 60   # VL 滚动统计窗口（仅用于拉回判定）
+  violation-window-seconds: 60   # VL 滑动窗口（仅用于拉回判定）
   combat:                # 战斗类（CPS / Reach）处罚，不 ban、不踢出
     enabled: true
     duration-seconds: 60 # 单次处罚持续 1 分钟，避免误判长期生效
@@ -31,14 +31,14 @@ exempt:
 checks:
   movement:
     enabled: true
-    max-speed: 0.36        # 单 tick 水平上限（含强制疾跑）
+    max-speed: 0.34        # 单 tick 水平上限（含强制疾跑）
     speed-potion: 0.20     # 每级速度药水加成
-    sprint-jump-speed: 0.52
+    sprint-jump-speed: 0.48
     buffer: 0.10
     setback-vl: 3
   fly:
     enabled: true
-    allow-hover: true      # 悬空静止不判定、不拉回
+    allow-hover: true      # 悬空静止不判定、不拉回（限 max-jump-height 以内）
     max-jump-height: 1.35
     max-air-rise-ticks: 8
     glide-air-ticks: 12
@@ -53,25 +53,26 @@ checks:
   timer:
     enabled: true
     max-position-packets-3s: 63   # 原版 60，超过视为变速
-    max-burst-packets: 6          # 100ms 内超过该数量视为延迟爆发/Blink
+    max-burst-packets: 6          # 100ms 内超过该数量视为延迟爆发/Blink（C03/C05 也计入）
     burst-window-ms: 100
   teleport:
     enabled: true
     max-distance: 3.0
     max-vertical: 2.0
+    max-down: 4.5              # 下落方向单独放宽：1.8 终端下落 3.85/tick
   badpackets:
     enabled: true
   velocity:
     enabled: true
     min-knockback: 0.10
-    min-ratio: 0.75        # 实际水平位移低于预期 75% 判反击退
+    min-ratio: 0.75        # 实际水平位移低于预期 75% 判反击退（贴墙时按 60% 计）
     window-ms: 100
     max-ping-compensation-ms: 300
   reach:
     enabled: true
     max-reach: 3.10
     block: false           # true = 直接丢弃超距攻击包；默认 false，交给 punish.combat 处罚
-    lag-comp-ticks: 1
+    lag-comp-ticks: 1      # 仅对 ping >= 60ms 的玩家启用延迟补偿
   cps:
     enabled: true
     max-cps: 15

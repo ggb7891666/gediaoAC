@@ -4,6 +4,7 @@ import cc.gediaoac.GediaoACPlugin;
 import cc.gediaoac.Settings;
 import cc.gediaoac.data.PlayerData;
 import cc.gediaoac.util.Geometry;
+import cc.gediaoac.util.SpeedBudget;
 import net.minecraft.server.v1_8_R3.PacketPlayInFlying;
 
 /**
@@ -50,22 +51,24 @@ public final class MovementCheck {
         }
 
         if (!hasPos) {
-            // Idle tick. Only ground state can be refreshed; no position math is run.
-            // Never let a spoofed onGround=true reset air time while already airborne.
-            observeNoFall(d, ground, d.y, now);
-            if (ground) {
-                if (d.onGround) {
-                    d.airTicks = 0;
-                    d.groundTicks++;
-                    d.takeoffY = Double.NaN;
-                }
-                d.onGround = true;
-            } else {
-                d.onGround = false;
-            }
+            // Status-only tick: it carries no position, so it may only refresh rotation.
+            // It used to write onGround/airTicks/groundTicks/takeoffY, which let a client send
+            // C04(ground=false) + C03(ground=true) forever: the air-time counter never grew,
+            // Fly never fired and the speed budget stayed on the 0.40 air tier.
             if (hasLook) {
                 d.yaw = yaw;
                 d.pitch = pitch;
+            }
+            // A status packet still proves the client is alive: dt must not grow to 3 ticks
+            // just because the client switched from C04 to C03.
+            d.lastMoveNanos = now;
+            if (st.timerEnabled) {
+                d.burstPackets.addLast(now);
+                pruneBurst(d, now);
+                if (d.burstPackets.size() > st.timerBurstPackets) {
+                    flag(d, "Timer", "burst " + d.burstPackets.size() + "/" + st.timerBurstWindowMs + "ms");
+                    while (d.burstPackets.size() > st.timerBurstPackets) d.burstPackets.pollFirst();
+                }
             }
             return false;
         }
@@ -86,7 +89,7 @@ public final class MovementCheck {
         // ---- Server teleport window -------------------------------------------------
         if (d.teleportUntil > 0L && now < d.teleportUntil) {
             double toTp = Geometry.horizontal(px - d.tpX, pz - d.tpZ);
-            if (toTp <= 2.0D && Math.abs(py - d.tpY) <= 2.0D) {
+            if (toTp <= 1.5D && Math.abs(py - d.tpY) <= 1.5D) {
                 // Client has applied the server teleport; make this the new baseline.
                 d.x = px; d.y = py; d.z = pz;
                 d.yaw = yaw; d.pitch = pitch;
@@ -118,7 +121,9 @@ public final class MovementCheck {
         double dz = pz - d.z;
         double dh = Geometry.horizontal(dx, dz);
 
-        if (st.teleportEnabled && (dh > st.maxTeleportDistance || Math.abs(dy) > st.maxTeleportVertical)) {
+        if (st.teleportEnabled && (dh > st.maxTeleportDistance
+                || dy > st.maxTeleportVertical
+                || dy < -st.maxTeleportDown)) {
             flag(d, "Teleport", String.format("d=%.2f dy=%.2f", dh, dy));
             if (d.violationLevel("Teleport") >= 2) plugin.requestSetback(d);
             return true;
@@ -126,23 +131,29 @@ public final class MovementCheck {
 
         boolean skipPhysics = d.inLiquid || d.onLadder || d.inVehicle || d.allowFlight;
         long dtMs = Math.max(1L, (now - d.lastMoveNanos) / 1_000_000L);
-        double dtTicks = Math.max(1.0D, Math.min(3.0D, Math.round(dtMs / 50.0D)));
+        // Fractional ticks. Rounding 80 ms up to 2 full ticks gave every such packet a whole
+        // extra tick of budget, so 12.5 packets/s moved faster than 20 packets/s.
 
         boolean jumpStart = dy > 0.30D && (d.onGround || d.airTicks <= 1);
         if (jumpStart) d.sprintJumpUntil = now + 150_000_000L;
 
-        boolean hover = st.allowHover && dh <= st.hoverHorizontal && Math.abs(dy) <= st.hoverVertical;
+        // Hover must stay inside jump height: otherwise a client climbs forever at 0.02/tick
+        // (still |dy| <= hover-vertical) and Fly is short-circuited on every packet.
+        boolean hover = st.allowHover && dh <= st.hoverHorizontal && Math.abs(dy) <= st.hoverVertical
+                && (Double.isNaN(d.takeoffY) || py - d.takeoffY <= st.maxJumpHeight);
 
         if (!skipPhysics) {
-            if (st.movementEnabled && !d.onIce && !d.nearSlime) {
+            // Slime blocks only excuse the vertical bounce; keeping the speed gate closed
+            // means a slime column cannot outrun sprint without tripping Speed.
+            if (st.movementEnabled && !d.onIce) {
                 double pot = 1.0D + st.speedPotion * (d.speedAmp + 1);
                 double base = st.maxSpeed * pot;
                 if (now < d.sprintJumpUntil) {
                     base = Math.max(base, st.sprintJumpSpeed * pot);
                 } else if (d.airTicks > 0 && d.airTicks <= 4) {
-                    base = Math.max(base, 0.40D * pot);
+                    base = Math.max(base, 0.37D * pot);
                 }
-                double allowed = base * dtTicks + 0.03D;
+                double allowed = SpeedBudget.allowed(base, dtMs);
                 if (d.velocity.pending && now - d.velocity.startNanos <= d.velocity.windowNanos) {
                     double kb = Geometry.horizontal(d.velocity.vx, d.velocity.vz);
                     allowed += kb * (d.velocity.maxHorizontal <= 0D ? 0.95D : 0.50D);
@@ -158,7 +169,8 @@ public final class MovementCheck {
                     if (st.setback && d.violationLevel("Speed") >= st.movementSetbackVl) {
                         plugin.requestSetback(d);
                     }
-                    d.x = px; d.y = py; d.z = pz;
+                    // The packet is dropped, so the server never applied this position: the
+                    // baseline has to stay where the server still is, not follow the client.
                     d.yaw = yaw; d.pitch = pitch;
                     d.onGround = ground;
                     d.lastMoveNanos = now;
@@ -167,11 +179,13 @@ public final class MovementCheck {
                 }
             }
 
+            // Knockback must not buy a free Fly/Step window: a snowball or arrow also lands
+            // here, so the vertical and step checks keep running. The velocity allowance in
+            // the speed budget above is what stays.
             if (st.stepEnabled && dy > st.maxStep + 0.10D * Math.max(0, d.jumpAmp)
-                    && !d.nearSlime && !d.velocity.pending) {
+                    && (!d.nearSlime || now > d.slimeBounceUntil)) {
                 flag(d, "Step", String.format("dy=%.3f", dy));
                 if (st.setback) plugin.requestSetback(d);
-                d.x = px; d.y = py; d.z = pz;
                 d.yaw = yaw; d.pitch = pitch;
                 d.onGround = ground;
                 d.lastMoveNanos = now;
@@ -180,6 +194,8 @@ public final class MovementCheck {
             }
 
             boolean landed = ground && !Double.isNaN(d.supportY) && Math.abs(py - d.supportY) <= 0.1D;
+            // A real bounce arms a short window; a slime pillar never lands, so it never gets one.
+            if (landed && d.nearSlime) d.slimeBounceUntil = now + 200_000_000L;
             boolean airborne = !landed || dy > 0.05D;
             if (airborne) {
                 if (d.airTicks == 0) d.takeoffY = d.y;
@@ -191,21 +207,21 @@ public final class MovementCheck {
                 d.takeoffY = Double.NaN;
             }
 
-            if (st.flyEnabled && !hover && !d.nearSlime) {
+            if (st.flyEnabled && !hover && (!d.nearSlime || now > d.slimeBounceUntil)) {
                 double rise = Double.isNaN(d.takeoffY) ? 0D : py - d.takeoffY;
                 double jumpLimit = st.maxJumpHeight + 0.45D * Math.max(0, d.jumpAmp + 1);
                 boolean fly = false;
-                if (d.airTicks > 2 && rise > jumpLimit && !d.nearSlime && !d.velocity.pending) {
+                if (d.airTicks > 2 && rise > jumpLimit) {
                     fly = true;
                 } else if (d.airTicks > st.maxAirRiseTicks && dy > 0.03D) {
                     fly = true;
-                } else if (d.airTicks > st.glideAirTicks && dy > -0.25D && dh > 0.12D) {
+                } else if (d.airTicks > st.glideAirTicks && dy > -0.25D && dh > 0.12D
+                        && !d.velocity.pending) {
                     fly = true;
                 }
                 if (fly) {
                     flag(d, "Fly", String.format("air=%d rise=%.2f dy=%.2f", d.airTicks, rise, dy));
                     if (st.setback) plugin.requestSetback(d);
-                    d.x = px; d.y = py; d.z = pz;
                     d.yaw = yaw; d.pitch = pitch;
                     d.onGround = ground;
                     d.lastMoveNanos = now;
@@ -236,9 +252,11 @@ public final class MovementCheck {
 
             d.positionPackets.addLast(now);
             prunePackets(d, now);
-            while (d.positionPackets.size() > st.timerMaxPackets3s) {
-                d.positionPackets.pollFirst();
+            if (d.positionPackets.size() > st.timerMaxPackets3s) {
+                // One alert per window, not one per evicted packet: a single burst used to
+                // print a dozen lines and inflate VL far past what the client actually did.
                 flag(d, "Timer", "position packets > " + st.timerMaxPackets3s + "/3s");
+                while (d.positionPackets.size() > st.timerMaxPackets3s) d.positionPackets.pollFirst();
             }
         }
         return false;
