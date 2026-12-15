@@ -62,14 +62,7 @@ public final class MovementCheck {
             // A status packet still proves the client is alive: dt must not grow to 3 ticks
             // just because the client switched from C04 to C03.
             d.lastMoveNanos = now;
-            if (st.timerEnabled) {
-                d.burstPackets.addLast(now);
-                pruneBurst(d, now);
-                if (d.burstPackets.size() > st.timerBurstPackets) {
-                    flag(d, "Timer", "burst " + d.burstPackets.size() + "/" + st.timerBurstWindowMs + "ms");
-                    while (d.burstPackets.size() > st.timerBurstPackets) d.burstPackets.pollFirst();
-                }
-            }
+            if (timer(d, now, false)) return true;
             return false;
         }
 
@@ -89,7 +82,10 @@ public final class MovementCheck {
         // ---- Server teleport window -------------------------------------------------
         if (d.teleportUntil > 0L && now < d.teleportUntil) {
             double toTp = Geometry.horizontal(px - d.tpX, pz - d.tpZ);
-            if (toTp <= 1.5D && Math.abs(py - d.tpY) <= 1.5D) {
+            // A client that applied the S08 sits on the exact teleport target; 1.5 blocks of
+            // slack was a free dash plus a full state reset (air, credit, velocity) per
+            // teleport, and SkyWars teleports ten times a round.
+            if (toTp <= 0.75D && Math.abs(py - d.tpY) <= 0.75D) {
                 // Client has applied the server teleport; make this the new baseline.
                 d.x = px; d.y = py; d.z = pz;
                 d.yaw = yaw; d.pitch = pitch;
@@ -100,6 +96,7 @@ public final class MovementCheck {
                 d.takeoffY = Double.NaN;
                 d.velocity.reset();
                 d.speedBuffer = 0D;
+                d.speedCredit = 0D;
                 updateSafe(d);
                 d.teleportUntil = 0L;
                 return false;
@@ -131,8 +128,8 @@ public final class MovementCheck {
 
         boolean skipPhysics = d.inLiquid || d.onLadder || d.inVehicle || d.allowFlight;
         long dtMs = Math.max(1L, (now - d.lastMoveNanos) / 1_000_000L);
-        // Fractional ticks. Rounding 80 ms up to 2 full ticks gave every such packet a whole
-        // extra tick of budget, so 12.5 packets/s moved faster than 20 packets/s.
+        // The budget is time based: a packet is credited exactly the time it covers and spends
+        // the credit it moves, so packet rate cannot buy distance (see SpeedBudget).
 
         boolean jumpStart = dy > 0.30D && (d.onGround || d.airTicks <= 1);
         if (jumpStart) d.sprintJumpUntil = now + 150_000_000L;
@@ -153,19 +150,11 @@ public final class MovementCheck {
                 } else if (d.airTicks > 0 && d.airTicks <= 4) {
                     base = Math.max(base, 0.37D * pot);
                 }
-                double allowed = SpeedBudget.allowed(base, dtMs);
-                if (d.velocity.pending && now - d.velocity.startNanos <= d.velocity.windowNanos) {
-                    double kb = Geometry.horizontal(d.velocity.vx, d.velocity.vz);
-                    allowed += kb * (d.velocity.maxHorizontal <= 0D ? 0.95D : 0.50D);
-                }
-                if (dh > allowed) {
-                    d.speedBuffer += dh - allowed;
-                } else {
-                    d.speedBuffer *= 0.7D;
-                }
-                if (d.speedBuffer > st.speedBufferLimit) {
+                double credit = d.speedCredit;
+                boolean over = speedOverBudget(d, base, dh, dtMs, now);
+                if (over && d.speedBuffer > st.speedBufferLimit) {
                     d.speedBuffer = 0D;
-                    flag(d, "Speed", String.format("%.3f>%.3f", dh, allowed));
+                    flag(d, "Speed", String.format("%.3f>%.3f", dh, credit));
                     if (st.setback && d.violationLevel("Speed") >= st.movementSetbackVl) {
                         plugin.requestSetback(d);
                     }
@@ -194,8 +183,12 @@ public final class MovementCheck {
             }
 
             boolean landed = ground && !Double.isNaN(d.supportY) && Math.abs(py - d.supportY) <= 0.1D;
-            // A real bounce arms a short window; a slime pillar never lands, so it never gets one.
-            if (landed && d.nearSlime) d.slimeBounceUntil = now + 200_000_000L;
+            // A bounce shows up as a sign flip in dy; requiring a clean landing first meant the
+            // window almost never opened on a slime block (the bounce packet is already airborne).
+            if (d.nearSlime
+                    && (landed || (dy > 0.10D && d.lastDeltaY < -0.10D))) {
+                d.slimeBounceUntil = now + 200_000_000L;
+            }
             boolean airborne = !landed || dy > 0.05D;
             if (airborne) {
                 if (d.airTicks == 0) d.takeoffY = d.y;
@@ -229,10 +222,30 @@ public final class MovementCheck {
                     return true;
                 }
             }
+        } else if (st.movementEnabled && !d.inVehicle && !d.allowFlight && !d.onIce) {
+            // Water and ladders used to disable the speed gate completely, so the only limit was
+            // the 3.0 blocks/packet teleport check: 60 b/s at 20 packets/s. A ladder or a swim
+            // still has a ceiling, it is just not the walking one.
+            double base = st.maxSpeed * 1.8D;
+            double credit = d.speedCredit;
+            if (speedOverBudget(d, base, dh, dtMs, now) && d.speedBuffer > st.speedBufferLimit) {
+                d.speedBuffer = 0D;
+                flag(d, "Speed", String.format("%.3f>%.3f fluid", dh, credit));
+                if (st.setback && d.violationLevel("Speed") >= st.movementSetbackVl) {
+                    plugin.requestSetback(d);
+                }
+                d.yaw = yaw; d.pitch = pitch;
+                d.onGround = ground;
+                d.lastMoveNanos = now;
+                d.lastDeltaH = dh; d.lastDeltaY = dy;
+                return true;
+            }
         }
-
-        // Contract violation (knockback) observation.
         d.velocity.observe(dh, dy, now);
+
+        // Timer runs before the baseline is committed: when it drops a packet the server has not
+        // applied the position, so d.x must not move either.
+        if (timer(d, now, true)) return true;
 
         d.x = px; d.y = py; d.z = pz;
         d.yaw = yaw; d.pitch = pitch;
@@ -241,24 +254,67 @@ public final class MovementCheck {
         d.lastDeltaY = dy;
         d.lastDeltaH = dh;
         updateSafe(d);
+        return false;
+    }
 
-        if (st.timerEnabled) {
-            d.burstPackets.addLast(now);
-            pruneBurst(d, now);
-            if (d.burstPackets.size() > st.timerBurstPackets) {
-                flag(d, "Timer", "burst " + d.burstPackets.size() + "/" + st.timerBurstWindowMs + "ms");
-                while (d.burstPackets.size() > st.timerBurstPackets) d.burstPackets.pollFirst();
-            }
-
-            d.positionPackets.addLast(now);
-            prunePackets(d, now);
-            if (d.positionPackets.size() > st.timerMaxPackets3s) {
-                // One alert per window, not one per evicted packet: a single burst used to
-                // print a dozen lines and inflate VL far past what the client actually did.
-                flag(d, "Timer", "position packets > " + st.timerMaxPackets3s + "/3s");
-                while (d.positionPackets.size() > st.timerMaxPackets3s) d.positionPackets.pollFirst();
+    /** @return true when this position packet must be dropped because the client's tick rate is forged. */
+    private boolean timer(PlayerData d, long now, boolean hasPos) {
+        if (!st.timerEnabled) return false;
+        d.burstPackets.addLast(now);
+        pruneBurst(d, now);
+        int burst = d.burstPackets.size();
+        if (burst > st.timerBurstPackets) {
+            flag(d, "Timer", "burst " + burst + "/" + st.timerBurstWindowMs + "ms");
+            // Twice the burst limit is not jitter any more: it is a client deciding its own
+            // tick rate. Timer used to alert and do nothing, which made the packet rate a free
+            // multiplier on every other budget.
+            boolean enforce = burst > st.timerBurstPackets * 2;
+            while (d.burstPackets.size() > st.timerBurstPackets) d.burstPackets.pollFirst();
+            if (enforce) {
+                if (st.setback) plugin.requestSetback(d);
+                return true;
             }
         }
+
+        if (!hasPos) return false;
+        d.positionPackets.addLast(now);
+        prunePackets(d, now);
+        int packets = d.positionPackets.size();
+        if (packets > st.timerMaxPackets3s) {
+            // One alert per window, not one per evicted packet: a single burst used to print a
+            // dozen lines and inflate VL far past what the client actually did.
+            flag(d, "Timer", "position packets > " + st.timerMaxPackets3s + "/3s");
+            boolean enforce = packets > st.timerMaxPackets3s * 3 / 2;
+            while (d.positionPackets.size() > st.timerMaxPackets3s) d.positionPackets.pollFirst();
+            if (enforce) {
+                if (st.setback) plugin.requestSetback(d);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Spend this packet's horizontal distance from the player's movement credit.
+     *
+     * @return true when the packet moved further than the credit it earned.
+     */
+    private boolean speedOverBudget(PlayerData d, double base, double dh, long dtMs, long now) {
+        double cap = SpeedBudget.creditCap(base);
+        if (d.speedCredit > cap) d.speedCredit = cap;
+        d.speedCredit += SpeedBudget.refill(base, dtMs);
+        if (d.velocity.pending && now - d.velocity.startNanos <= d.velocity.windowNanos) {
+            double kb = Geometry.horizontal(d.velocity.vx, d.velocity.vz);
+            d.speedCredit += kb * (d.velocity.maxHorizontal <= 0D ? 0.95D : 0.50D);
+        }
+        if (d.speedCredit > cap * 1.5D) d.speedCredit = cap * 1.5D;
+        if (dh > d.speedCredit) {
+            d.speedBuffer += dh - d.speedCredit;
+            d.speedCredit = 0D;
+            return true;
+        }
+        d.speedCredit -= dh;
+        d.speedBuffer *= 0.7D;
         return false;
     }
 
@@ -285,6 +341,7 @@ public final class MovementCheck {
     /** Called from the main-thread tick after the server-side support snapshot is refreshed. */
     public void tick(PlayerData d) {
         long now = System.nanoTime();
+        resync(d);
         if (d.pendingNoFallNanos == 0L) return;
         if (d.dead || d.exempt || now - d.pendingNoFallNanos > 300_000_000L) {
             clearNoFall(d);
@@ -333,6 +390,33 @@ public final class MovementCheck {
                 && now - head > 3_000_000_000L) {
             d.positionPackets.pollFirst();
         }
+    }
+
+    /**
+     * Adopt the server-side position when it no longer matches our baseline.
+     *
+     * <p>The server can move a player without a {@code PlayerTeleportEvent}: the spawn fix-up on
+     * join is sent straight as an S08, and any plugin that talks to {@code PlayerConnection} does
+     * the same. If that packet is sent before we inject, the baseline keeps the pre-teleport
+     * location, every packet from the client is 8 blocks "away", and the player is flagged and
+     * frozen at spawn until he walks back. The snapshot is the authority anyway: the server only
+     * moves a player with a position packet that we either accepted or cancelled.</p>
+     */
+    private void resync(PlayerData d) {
+        if (d.dead || d.teleportUntil != 0L) return;
+        double dh = Geometry.horizontal(d.serverX - d.x, d.serverZ - d.z);
+        double dy = Math.abs(d.serverY - d.y);
+        if (dh <= 2.0D && dy <= 2.0D) return;
+        d.x = d.serverX;
+        d.y = d.serverY;
+        d.z = d.serverZ;
+        d.airTicks = 0;
+        d.groundTicks = 1;
+        d.takeoffY = Double.NaN;
+        d.speedBuffer = 0D;
+        d.speedCredit = 0D;
+        d.velocity.reset();
+        updateSafe(d);
     }
 
     private void updateSafe(PlayerData d) {
