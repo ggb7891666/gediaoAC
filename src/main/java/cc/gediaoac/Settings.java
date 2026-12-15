@@ -26,9 +26,9 @@ public final class Settings {
     public Set<String> exemptUuids = new HashSet<String>();
 
     public boolean movementEnabled = true;
-    public double maxSpeed = 0.36D;
+    public double maxSpeed = 0.34D;
     public double speedPotion = 0.20D;
-    public double sprintJumpSpeed = 0.52D;
+    public double sprintJumpSpeed = 0.48D;
     public double speedBufferLimit = 0.10D;
     public int movementSetbackVl = 3;
 
@@ -54,6 +54,9 @@ public final class Settings {
     public boolean teleportEnabled = true;
     public double maxTeleportDistance = 3.0D;
     public double maxTeleportVertical = 2.0D;
+    /** Falling is much faster than rising: 1.8 terminal fall is 3.85/tick, so a normal
+     *  drop from height used to be flagged as a teleport. */
+    public double maxTeleportDown = 4.5D;
 
     public boolean badPacketsEnabled = true;
 
@@ -137,6 +140,7 @@ public final class Settings {
         s.teleportEnabled = c.getBoolean("checks.teleport.enabled", s.teleportEnabled);
         s.maxTeleportDistance = clamp(c.getDouble("checks.teleport.max-distance", s.maxTeleportDistance), 1.0D, 1000.0D);
         s.maxTeleportVertical = clamp(c.getDouble("checks.teleport.max-vertical", s.maxTeleportVertical), 0.5D, 1000.0D);
+        s.maxTeleportDown = clamp(c.getDouble("checks.teleport.max-down", s.maxTeleportDown), 0.5D, 1000.0D);
 
         s.badPacketsEnabled = c.getBoolean("checks.badpackets.enabled", s.badPacketsEnabled);
 
