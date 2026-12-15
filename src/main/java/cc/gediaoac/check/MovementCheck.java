@@ -142,19 +142,23 @@ public final class MovementCheck {
         if (!skipPhysics) {
             // Slime blocks only excuse the vertical bounce; keeping the speed gate closed
             // means a slime column cannot outrun sprint without tripping Speed.
-            if (st.movementEnabled && !d.onIce) {
+            if (st.movementEnabled) {
                 double pot = 1.0D + st.speedPotion * (d.speedAmp + 1);
-                double base = st.maxSpeed * pot;
-                if (now < d.sprintJumpUntil) {
-                    base = Math.max(base, st.sprintJumpSpeed * pot);
-                } else if (d.airTicks > 0 && d.airTicks <= 4) {
-                    base = Math.max(base, 0.37D * pot);
+                // Ice used to disable the gate completely, and ice is exactly where a client can
+                // drop its own blocks (scaffold) and slide at 60 blocks/s. A slide tops out near
+                // 0.9/tick, so 1.0 is a ceiling rather than a preference.
+                double base = (d.onIce ? 1.0D : st.maxSpeed) * pot;
+                if (!d.onIce) {
+                    if (now < d.sprintJumpUntil) {
+                        base = Math.max(base, st.sprintJumpSpeed * pot);
+                    } else if (d.airTicks > 0 && d.airTicks <= 4) {
+                        base = Math.max(base, 0.37D * pot);
+                    }
                 }
-                double credit = d.speedCredit;
                 boolean over = speedOverBudget(d, base, dh, dtMs, now);
                 if (over && d.speedBuffer > st.speedBufferLimit) {
                     d.speedBuffer = 0D;
-                    flag(d, "Speed", String.format("%.3f>%.3f", dh, credit));
+                    flag(d, "Speed", String.format("%.3f over %.3f/tick%s", dh, base * SpeedBudget.dtTicks(dtMs), d.onIce ? " ice" : ""));
                     if (st.setback && d.violationLevel("Speed") >= st.movementSetbackVl) {
                         plugin.requestSetback(d);
                     }
@@ -222,15 +226,15 @@ public final class MovementCheck {
                     return true;
                 }
             }
-        } else if (st.movementEnabled && !d.inVehicle && !d.allowFlight && !d.onIce) {
+        } else if (st.movementEnabled && !d.inVehicle && !d.allowFlight) {
             // Water and ladders used to disable the speed gate completely, so the only limit was
             // the 3.0 blocks/packet teleport check: 60 b/s at 20 packets/s. A ladder or a swim
             // still has a ceiling, it is just not the walking one.
-            double base = st.maxSpeed * 1.8D;
-            double credit = d.speedCredit;
+            double pot = 1.0D + st.speedPotion * (d.speedAmp + 1);
+            double base = st.maxSpeed * 1.8D * pot;
             if (speedOverBudget(d, base, dh, dtMs, now) && d.speedBuffer > st.speedBufferLimit) {
                 d.speedBuffer = 0D;
-                flag(d, "Speed", String.format("%.3f>%.3f fluid", dh, credit));
+                flag(d, "Speed", String.format("%.3f>%.3f fluid", dh, base * SpeedBudget.dtTicks(dtMs)));
                 if (st.setback && d.violationLevel("Speed") >= st.movementSetbackVl) {
                     plugin.requestSetback(d);
                 }
@@ -240,12 +244,19 @@ public final class MovementCheck {
                 d.lastDeltaH = dh; d.lastDeltaY = dy;
                 return true;
             }
+        } else if (st.movementEnabled && d.inVehicle && !d.allowFlight) {
+            // Riding packets are mostly cosmetic (the server moves a passenger with the vehicle),
+            // so this only fires on values no boat reaches and never rubber-bands a rider.
+            if (dh > 2.8D * SpeedBudget.dtTicks(dtMs)) {
+                flag(d, "Speed", String.format("%.3f vehicle", dh));
+            }
+            d.speedCredit = Math.min(d.speedCredit, st.maxSpeed);
         }
-        d.velocity.observe(dh, dy, now);
 
-        // Timer runs before the baseline is committed: when it drops a packet the server has not
-        // applied the position, so d.x must not move either.
+        // Timer runs before the knockback and baseline bookkeeping: a dropped packet was never
+        // applied by the server, so it must not count towards a velocity window either.
         if (timer(d, now, true)) return true;
+        d.velocity.observe(dh, dy, now);
 
         d.x = px; d.y = py; d.z = pz;
         d.yaw = yaw; d.pitch = pitch;
@@ -257,22 +268,26 @@ public final class MovementCheck {
         return false;
     }
 
-    /** @return true when this position packet must be dropped because the client's tick rate is forged. */
+    /**
+     * Packet rate. The queue is only trimmed by time, never by count: trimming it back to the
+     * limit on every packet made {@code size()} top out at limit + 1, so the 1.5x enforcement
+     * threshold was unreachable and the whole branch was dead code. Alerts are throttled so a
+     * 200 packets/s client prints one line, not one per packet.
+     *
+     * @return true when this packet must be dropped.
+     */
     private boolean timer(PlayerData d, long now, boolean hasPos) {
         if (!st.timerEnabled) return false;
         d.burstPackets.addLast(now);
         pruneBurst(d, now);
         int burst = d.burstPackets.size();
         if (burst > st.timerBurstPackets) {
-            flag(d, "Timer", "burst " + burst + "/" + st.timerBurstWindowMs + "ms");
-            // Twice the burst limit is not jitter any more: it is a client deciding its own
-            // tick rate. Timer used to alert and do nothing, which made the packet rate a free
-            // multiplier on every other budget.
-            boolean enforce = burst > st.timerBurstPackets * 2;
-            while (d.burstPackets.size() > st.timerBurstPackets) d.burstPackets.pollFirst();
-            if (enforce) {
-                if (st.setback) plugin.requestSetback(d);
-                return true;
+            if (now - d.timerFlagNanos > 500_000_000L) {
+                d.timerFlagNanos = now;
+                flag(d, "Timer", "burst " + burst + "/" + st.timerBurstWindowMs + "ms");
+            }
+            if (burst > st.timerBurstPackets * 2) {
+                return enforceRate(d);
             }
         }
 
@@ -281,17 +296,32 @@ public final class MovementCheck {
         prunePackets(d, now);
         int packets = d.positionPackets.size();
         if (packets > st.timerMaxPackets3s) {
-            // One alert per window, not one per evicted packet: a single burst used to print a
-            // dozen lines and inflate VL far past what the client actually did.
-            flag(d, "Timer", "position packets > " + st.timerMaxPackets3s + "/3s");
-            boolean enforce = packets > st.timerMaxPackets3s * 3 / 2;
-            while (d.positionPackets.size() > st.timerMaxPackets3s) d.positionPackets.pollFirst();
-            if (enforce) {
-                if (st.setback) plugin.requestSetback(d);
-                return true;
+            if (now - d.timerFlagNanos > 1_000_000_000L) {
+                d.timerFlagNanos = now;
+                flag(d, "Timer", "position packets > " + st.timerMaxPackets3s + "/3s");
+            }
+            if (packets > st.timerMaxPackets3s * 3 / 2) {
+                return enforceRate(d);
             }
         }
         return false;
+    }
+
+    /**
+     * The client is choosing its own tick rate: drop the packet and reset the movement credit.
+     *
+     * <p>The baseline deliberately stays on the last accepted position: the next packet then
+     * reports the whole skipped distance over the whole skipped time, so the ratio is still
+     * honest and the distance is charged exactly once. Moving the baseline to a position the
+     * server never applied would charge the same distance twice and turn one Timer hit into a
+     * chain of fake Speed flags.</p>
+     */
+    private boolean enforceRate(PlayerData d) {
+        d.speedCredit = 0D;
+        d.speedBuffer = 0D;
+        d.velocity.reset();
+        if (st.setback) plugin.requestSetback(d);
+        return true;
     }
 
     /**
@@ -308,8 +338,12 @@ public final class MovementCheck {
             d.speedCredit += kb * (d.velocity.maxHorizontal <= 0D ? 0.95D : 0.50D);
         }
         if (d.speedCredit > cap * 1.5D) d.speedCredit = cap * 1.5D;
-        if (dh > d.speedCredit) {
-            d.speedBuffer += dh - d.speedCredit;
+        // A banked pool must not be cashed in as one instant jump: at 12 ticks of credit the cap
+        // (4.4 blocks) sat above teleport.max-distance (3.0), so a client could idle 8 ticks and
+        // then blink 3 blocks with every check passing.
+        double spend = Math.min(d.speedCredit, SpeedBudget.spendCap(base));
+        if (dh > spend) {
+            d.speedBuffer += dh - spend;
             d.speedCredit = 0D;
             return true;
         }
@@ -382,6 +416,8 @@ public final class MovementCheck {
                 && now - head > st.timerBurstWindowMs * 1_000_000L) {
             d.burstPackets.pollFirst();
         }
+        // Hard cap only for memory: 40 packets in 100 ms is already 4x the enforcement line.
+        while (d.burstPackets.size() > 40) d.burstPackets.pollFirst();
     }
 
     private void prunePackets(PlayerData d, long now) {
@@ -390,6 +426,8 @@ public final class MovementCheck {
                 && now - head > 3_000_000_000L) {
             d.positionPackets.pollFirst();
         }
+        // 400 packets in 3 s is 133/s; keep the queue bounded but far above the 94 threshold.
+        while (d.positionPackets.size() > 400) d.positionPackets.pollFirst();
     }
 
     /**
