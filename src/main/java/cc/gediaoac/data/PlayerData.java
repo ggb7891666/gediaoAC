@@ -52,6 +52,8 @@ public final class PlayerData {
     public volatile boolean sneaking;
     public volatile boolean onIce;
     public volatile boolean nearSlime;
+    /** Slime bounce window: standing on slime only excuses vertical checks right after a bounce. */
+    public volatile long slimeBounceUntil;
     public volatile boolean headBlocked;
     public volatile int speedAmp = -1;
     public volatile int jumpAmp = -1;
@@ -77,7 +79,6 @@ public final class PlayerData {
 
     public final ConcurrentLinkedDeque<Long> positionPackets = new ConcurrentLinkedDeque<Long>();
     public final ConcurrentLinkedDeque<Long> burstPackets = new ConcurrentLinkedDeque<Long>();
-    /** One second of ATTACK timestamps; kept across teleports so a setback cannot reset CPS. */
     public final ConcurrentLinkedDeque<Long> attackTimes = new ConcurrentLinkedDeque<Long>();
 
     public final PositionHistory history = new PositionHistory(10);
@@ -113,7 +114,11 @@ public final class PlayerData {
         return Bukkit.getPlayer(uuid);
     }
 
-    /** Returns the new violation level inside the rolling window. */
+    /**
+     * Returns the new violation level inside a sliding window: the window follows the newest
+     * flag instead of expiring all at once, so a player who stopped cheating is not kept
+     * "setback eligible" for a full window after his last flag.
+     */
     public int flag(String check, long nowNanos, long windowMs) {
         Violation v = violations.get(check);
         if (v == null) {
@@ -122,12 +127,11 @@ public final class PlayerData {
         }
         long nowMs = nowNanos / 1_000_000L;
         synchronized (v) {
-            if (nowMs - v.windowStartMs > windowMs) {
-                v.count = 0;
-                v.windowStartMs = nowMs;
-            }
-            v.count++;
+            v.windowMs = windowMs;
+            v.prune(nowMs);
+            v.times.addLast(nowMs);
             v.lastFlagMs = nowMs;
+            v.count = v.times.size();
             return v.count;
         }
     }
@@ -135,13 +139,21 @@ public final class PlayerData {
     public int violationLevel(String check) {
         Violation v = violations.get(check);
         if (v == null) return 0;
-        synchronized (v) { return v.count; }
+        long nowMs = System.nanoTime() / 1_000_000L;
+        synchronized (v) {
+            v.prune(nowMs);
+            return v.times.size();
+        }
     }
 
     public int totalViolationLevel() {
         int total = 0;
+        long nowMs = System.nanoTime() / 1_000_000L;
         for (Violation v : violations.values()) {
-            synchronized (v) { total += v.count; }
+            synchronized (v) {
+                v.prune(nowMs);
+                total += v.times.size();
+            }
         }
         return total;
     }
@@ -160,14 +172,32 @@ public final class PlayerData {
         speedBuffer = 0D;
         pendingNoFallY = Double.NaN;
         pendingNoFallNanos = 0L;
+        slimeBounceUntil = 0L;
         burstPackets.clear();
         positionPackets.clear();
         velocity.reset();
     }
 
     public static final class Violation {
-        public int count;
-        public long windowStartMs;
+        private final java.util.ArrayDeque<Long> times = new java.util.ArrayDeque<Long>();
+        public long windowMs = 60_000L;
         public long lastFlagMs;
+        /** Snapshot for /gediaoac status; the live value comes from count(). */
+        public volatile int count;
+
+        private void prune(long nowMs) {
+            Long head;
+            while ((head = times.peekFirst()) != null && nowMs - head > windowMs) {
+                times.pollFirst();
+            }
+        }
+
+        /** Flags still inside the sliding window; used by /gediaoac status. */
+        public int count() {
+            synchronized (this) {
+                prune(System.nanoTime() / 1_000_000L);
+                return times.size();
+            }
+        }
     }
 }
