@@ -7,7 +7,7 @@
 | movement | 速度、飞行/悬空移动、Step；强制疾跑不做 sprint 状态校验 |
 | nofall | 客户端在空中伪造 ground=true 规避摔落伤害 |
 | velocity | 反击退（S12 期望位移 vs 实际位移） |
-| badpackets | 畸形数据包（NaN/Infinity、俯仰、坐标、C08/C09/C13/C0F 等） |
+| badpackets | 畸形数据包（NaN/Infinity、俯仰、坐标、C08/C09/C13 等） |
 | timer | 变速（3 秒包率 + 100ms 突发包） |
 | teleport | 传送（只信服务端 S08，客户端大跳判定并丢弃） |
 | reach | 攻击距离 ≤ 3.10（1.8 实体箱 expand 0.1）；玩家走 C02 包 + 延迟补偿，生物在伤害事件里判定（额外 0.10 容差 + 一 tick 位置回看） |
@@ -24,7 +24,7 @@ CPS/Reach 违规不取消攻击包，改为累计后施加 1 分钟处罚：
 | CPS | 该玩家造成的近战伤害 ×0.5 | 60 秒 |
 | Reach | 该玩家对被命中目标的攻击间隔拉长到 20 tick（1 秒），期间他打同一个目标不掉血 | 60 秒 |
 
-累计规则：同一检测每秒最多计 1 次，两种违规共用计数。第一次实锤需 5 次，第二次 3 次，之后每次 2 次；处罚等级按 UUID 存到 `plugins/gediaoAC/combat-punish.yml`，重进服务器不会清零，60 秒处罚也会延续。Reach 的无敌帧挂在该玩家自己身上、按目标单独记：只有他的后续攻击会被吞，其他人打这个目标完全不受影响。白名单玩家（`exempt.players` / `exempt.uuids` / `gediaoac.bypass`）既不会被处罚，作为被攻击方时也不会触发这套限制。
+累计规则：同一检测每秒最多计 1 次，两种违规共用计数。第一次实锤需 5 次，第二次 3 次，之后每次 2 次；处罚等级和**未满阈值的进度**都按 UUID 存到 `plugins/gediaoAC/combat-punish.yml`，重进服务器、`/reload` 都不会清零，60 秒处罚也会延续。Reach 的无敌帧挂在该玩家自己身上、按目标单独记：只有他的后续攻击会被吞，其他人打这个目标完全不受影响。白名单玩家（`exempt.players` / `exempt.uuids` / `gediaoac.bypass`）不会成为处罚对象；作为被攻击方时不会吃到 20 tick 门控，但攻击他的违规玩家仍照常减伤——否则只挑白名单玩家打就能绕过减伤。
 
 `checks.reach.block` / `checks.cps.block` 默认 `false`：攻击正常生效，由处罚接管；设为 `true` 则恢复成直接丢弃违规攻击包。
 
@@ -51,7 +51,7 @@ javac -encoding UTF-8 -d /tmp/gdsim sim/CombatPunishSim.java \
   src/main/java/cc/gediaoac/data/CombatPunishState.java \
   src/main/java/cc/gediaoac/data/TargetIframeGate.java \
   src/main/java/cc/gediaoac/util/Geometry.java
-java -cp /tmp/gdsim CombatPunishSim   # 63 项断言
+java -cp /tmp/gdsim CombatPunishSim   # 70 项断言
 ```
 
 ## 配置
@@ -111,7 +111,7 @@ exempt:
 - 不使用 C0A 计数，CPS 只数 C02 ATTACK。
 - 只信服务端发出的 S08 传送；客户端自己发的大位移一律 Teleport 判定且不更新基线。
 - 悬空静止（水平 ≤0.02、垂直 ≤0.02）不判 Fly、不拉回；悬空移动/上升按 Fly 处理。
-- NoFall：客户端 `ground=true` 与服务器实际支撑面不符时先挂起，等下一 tick 服务器应用位置后再校验，避免正常落地被误判。
+- NoFall：客户端 `ground=true` 与服务器实际支撑面不符时先挂起，等下一 tick 服务器应用位置后再校验，避免正常落地被误判。支撑面高度取 NMS 方块真实碰撞箱（箱子 0.875、栅栏/墙 1.5、床、耕地上表层、上下半砖），不再只按 `Material.isSolid()` 猜整格高度，落在这些方块上不会被当成悬空。
 - Speed/Step/Fly 丢包时更新客户端基线，避免把连续速度包累计成假 Teleport。
 - Reach 对玩家走 C02 包（目标位置历史 + 延迟补偿），对生物在 `EntityDamageByEntityEvent` 里用 NMS 包围盒判定，两者不会重复计次。
 
@@ -122,6 +122,8 @@ exempt:
 | 正常行走 40 tick（0.28/tick） | 无告警 |
 | 普通跳跃（0.42 起跳、水平 0.28） | 无告警 |
 | 悬空静止 40 tick（ground=false、位置不变） | 无 Fly、无拉回 |
+| 站在箱子（0.875）/上、下半砖上 ground=true | 无 NoFall（按真实碰撞箱取支撑面） |
+| 躲在箱子里（脚所在方块放箱子） | 无 NoFall |
 | 空中伪造 ground=true（NoFall） | NoFall（下一 tick 校验后告警） |
 | 悬空上升 0.1/tick | Fly（air=9, dy=0.10） |
 | ground=true 欺骗 + 悬空横移 0.13 | Fly（air=13） |
@@ -135,7 +137,7 @@ exempt:
 | 1 秒 16 次 C02 | CPS（16 attacks/1s） |
 | 被击退后原地不动 | Velocity（h=0.000/0.300） |
 | NaN 坐标 / y=-500 / pitch=120 | BadPackets |
-| C13 flying=true、C09 slot=9、C08 face=7、C0F action=-1 | BadPackets |
+| C13 flying=true、C09 slot=9、C08 face=7 | BadPackets |
 
 测试脚本在本 chat 根目录 `test-*.js`，测试服务端在 `testserver/`。
 
@@ -148,3 +150,5 @@ exempt:
 - 检测到违规：移动类拉回，CPS 减伤、Reach 拉长该玩家自己的攻击间隔，均持续 60 秒；不 ban、不踢出。
 - 生物（僵尸/动物/盔甲架等非玩家 LivingEntity）的攻击距离在 EntityDamageByEntityEvent 里判定，判定阈值比玩家多 0.10 容差，因为客户端瞄准的是上一 tick 的生物位置；玩家目标仍走包检测，不会重复计次。
 - 战斗处罚对生物目标同样生效：减伤和 20 tick 攻击间隔都按目标实体单独记。
+- 战斗处罚只覆盖近战：弓箭、雪球、钓鱼竿等投射物的 `damager` 不是玩家，不触发 CPS/Reach 处罚，也不减伤。
+- `C0F` 事务包的 action 是 short，正常客户端累计到 32767 后会变成负数，因此不再把负 action 当成 BadPackets（旧版本会误取消正常事务）。
