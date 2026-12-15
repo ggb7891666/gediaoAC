@@ -72,8 +72,9 @@ public final class VelocityCheck {
 
         double h = Geometry.horizontal(d.velocity.vx, d.velocity.vz);
         // A wall/ceiling only eats part of the knockback, so it lowers the ratio instead of
-        // skipping the whole window (back-to-wall knockback used to be a free pass).
-        double ratio = d.velocity.wallContact ? st.velocityMinRatio * 0.60D : st.velocityMinRatio;
+        // skipping the whole window (back-to-wall knockback used to be a free pass). 0.60 was
+        // too cheap: standing still against a wall only had to show 45% of the knockback.
+        double ratio = d.velocity.wallContact ? st.velocityMinRatio * 0.80D : st.velocityMinRatio;
         if (h >= st.velocityMinKnockback) {
             // Vanilla halves the pre-knockback motion before adding the impulse, so counting
             // the full previous speed over-required on sprinting victims and let still ones by.
