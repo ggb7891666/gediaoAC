@@ -58,7 +58,9 @@ public final class MobReachListener implements Listener {
 
         if (min > st.maxReach + MOB_TOLERANCE) {
             plugin.alerts().flag(d, "Reach", String.format("%.3f > %.2f entity", min, st.maxReach));
-            plugin.combatPunish().onFlag(d, "Reach");
+            // A hit another plugin already cancelled (region protection, spawn, another AC) is
+            // still measured for the alert, but must not build a combat punishment.
+            if (!e.isCancelled()) plugin.combatPunish().onFlag(d, "Reach");
             if (st.reachBlock) e.setCancelled(true);
         }
     }

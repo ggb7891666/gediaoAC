@@ -5,16 +5,12 @@ import cc.gediaoac.Settings;
 import cc.gediaoac.data.PlayerData;
 import cc.gediaoac.util.Geometry;
 import cc.gediaoac.util.Reflect;
-import net.minecraft.server.v1_8_R3.AxisAlignedBB;
 import net.minecraft.server.v1_8_R3.BlockPosition;
-import net.minecraft.server.v1_8_R3.Entity;
 import net.minecraft.server.v1_8_R3.PacketPlayInAbilities;
 import net.minecraft.server.v1_8_R3.PacketPlayInBlockPlace;
 import net.minecraft.server.v1_8_R3.PacketPlayInHeldItemSlot;
 import net.minecraft.server.v1_8_R3.PacketPlayInSteerVehicle;
 import net.minecraft.server.v1_8_R3.PacketPlayInUseEntity;
-import org.bukkit.craftbukkit.v1_8_R3.CraftWorld;
-import org.bukkit.entity.Player;
 
 /**
  * Non-movement malformed packets. Deliberately narrow: only values that a vanilla 1.8.8
@@ -22,12 +18,8 @@ import org.bukkit.entity.Player;
  */
 public final class MiscPacketCheck {
 
-    /**
-     * Eye-to-box limit for right-clicking an entity. Vanilla only checks INTERACT for a subset of
-     * entities and trusts the client position for INTERACT_AT, so 30-block armour stands and
-     * through-wall villager trades were never measured.
-     */
-    private static final double INTERACT_RANGE = 5.0D;
+    /** Eye-to-box limit for right-clicking an entity. */
+    private static final double INTERACT_RANGE = 4.0D;
 
     private final GediaoACPlugin plugin;
     private final Settings st;
@@ -44,32 +36,22 @@ public final class MiscPacketCheck {
             plugin.alerts().flag(d, "BadPackets", id == d.entityId ? "attacked self" : "invalid entity id");
             return true;
         }
-        // ATTACK is measured by reach; everything else is a right-click and used to be unchecked.
-        if (p.a() != PacketPlayInUseEntity.EnumEntityUseAction.ATTACK) {
-            return interactTooFar(d, p);
-        }
-        return false;
+        // ATTACK is measured by reach; right-clicks were unchecked. Measure them against the
+        // per-tick entity snapshot: resolving the id in World.entityList here would be a Netty
+        // thread read of live Bukkit state.
+        if (p.a() == PacketPlayInUseEntity.EnumEntityUseAction.ATTACK) return false;
+        return interactTooFar(d, id);
     }
 
     /** @return true when the client right-clicked an entity it cannot reach. */
-    private boolean interactTooFar(PlayerData d, PacketPlayInUseEntity p) {
-        Player bukkit = d.player();
-        if (bukkit == null) return false;
-        Entity target;
-        try {
-            // Resolves the id in this player's world; null for entities that are gone or
-            // belong to another world, in which case there is nothing to measure.
-            target = p.a(((CraftWorld) bukkit.getWorld()).getHandle());
-        } catch (Throwable t) {
-            return false;
-        }
-        if (target == null) return false;
+    private boolean interactTooFar(PlayerData d, int entityId) {
+        double[] pos = plugin.entitySnapshot().get(entityId);
+        if (pos == null) return false;
         double eye = d.y + (d.sneaking ? Geometry.EYE_HEIGHT_SNEAK : Geometry.EYE_HEIGHT);
-        AxisAlignedBB b = target.getBoundingBox();
         double pad = Geometry.PICK_EXPAND;
         double dist = Geometry.pointToBox(d.x, eye, d.z,
-                b.a - pad, b.b - pad, b.c - pad,
-                b.d + pad, b.e + pad, b.f + pad);
+                pos[0] - pos[3] - pad, pos[1] - pad, pos[2] - pos[3] - pad,
+                pos[0] + pos[3] + pad, pos[1] + pos[4] + pad, pos[2] + pos[3] + pad);
         if (dist > INTERACT_RANGE) {
             plugin.alerts().flag(d, "BadPackets", String.format("interact d=%.2f", dist));
             return true;
