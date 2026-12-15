@@ -77,6 +77,7 @@ public final class PlayerData {
 
     public final ConcurrentLinkedDeque<Long> positionPackets = new ConcurrentLinkedDeque<Long>();
     public final ConcurrentLinkedDeque<Long> burstPackets = new ConcurrentLinkedDeque<Long>();
+    /** One second of ATTACK timestamps; kept across teleports so a setback cannot reset CPS. */
     public final ConcurrentLinkedDeque<Long> attackTimes = new ConcurrentLinkedDeque<Long>();
 
     public final PositionHistory history = new PositionHistory(10);
@@ -161,7 +162,6 @@ public final class PlayerData {
         pendingNoFallNanos = 0L;
         burstPackets.clear();
         positionPackets.clear();
-        attackTimes.clear();
         velocity.reset();
     }
 
