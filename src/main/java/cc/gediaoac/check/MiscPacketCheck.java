@@ -10,7 +10,6 @@ import net.minecraft.server.v1_8_R3.PacketPlayInAbilities;
 import net.minecraft.server.v1_8_R3.PacketPlayInBlockPlace;
 import net.minecraft.server.v1_8_R3.PacketPlayInHeldItemSlot;
 import net.minecraft.server.v1_8_R3.PacketPlayInSteerVehicle;
-import net.minecraft.server.v1_8_R3.PacketPlayInTransaction;
 import net.minecraft.server.v1_8_R3.PacketPlayInUseEntity;
 
 /**
@@ -65,16 +64,6 @@ public final class MiscPacketCheck {
         if (!st.badPacketsEnabled || d.exempt) return false;
         if (p.isFlying() && !d.allowFlight) {
             plugin.alerts().flag(d, "BadPackets", "flying without allow-flight");
-            return true;
-        }
-        return false;
-    }
-
-    public boolean onTransaction(PlayerData d, PacketPlayInTransaction p) {
-        if (!st.badPacketsEnabled || d.exempt) return false;
-        short action = p.b();
-        if (action < 0) {
-            plugin.alerts().flag(d, "BadPackets", "transaction action=" + action);
             return true;
         }
         return false;
