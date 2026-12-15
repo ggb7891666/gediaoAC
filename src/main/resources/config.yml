@@ -12,7 +12,7 @@ alerts:
 
 punish:
   setback: true          # 移动类违规只拉回，不 ban、不踢出
-  violation-window-seconds: 60   # VL 滑动窗口（仅用于拉回判定）
+  violation-window-seconds: 60   # VL 滚动统计窗口（仅用于拉回判定）
   combat:                # 战斗类（CPS / Reach）处罚，不 ban、不踢出
     enabled: true
     duration-seconds: 60 # 单次处罚持续 1 分钟，避免误判长期生效
@@ -38,7 +38,7 @@ checks:
     setback-vl: 3
   fly:
     enabled: true
-    allow-hover: true      # 悬空静止不判定、不拉回（限 max-jump-height 以内）
+    allow-hover: true      # 悬空静止不判定、不拉回
     max-jump-height: 1.35
     max-air-rise-ticks: 8
     glide-air-ticks: 12
@@ -52,8 +52,8 @@ checks:
     max-step: 0.65
   timer:
     enabled: true
-    max-position-packets-3s: 63   # 原版 60，超过视为变速
-    max-burst-packets: 6          # 100ms 内超过该数量视为延迟爆发/Blink（C03/C05 也计入）
+    max-position-packets-3s: 63   # 原版 60，超过告警；超过 94（1.5 倍）丢包并拉回
+    max-burst-packets: 6          # 100ms 内超过该数量告警；超过 12 直接丢包并拉回
     burst-window-ms: 100
   teleport:
     enabled: true
@@ -72,7 +72,7 @@ checks:
     enabled: true
     max-reach: 3.10
     block: false           # true = 直接丢弃超距攻击包；默认 false，交给 punish.combat 处罚
-    lag-comp-ticks: 1      # 仅对 ping >= 60ms 的玩家启用延迟补偿
+    lag-comp-ticks: 1
   cps:
     enabled: true
     max-cps: 15
