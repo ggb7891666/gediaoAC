@@ -25,6 +25,7 @@ public final class CombatPunishSim {
         iframeWindow();
         mixedStrikes();
         restoreKeepsLevel();
+        restoreKeepsStrikes();
         halveMath();
         reachGateScoped();
         mobBoxMath();
@@ -136,6 +137,22 @@ public final class CombatPunishSim {
         s.restore(0, 99);
         check("restore: level 0 threshold is 5", s.threshold() == 5);
         check("restore: strikes clamped to 4", s.strikes() == 4);
+    }
+
+    // Relog must not clear the 2/3 or 4/5 progress either: the service now saves strikes.
+    private static void restoreKeepsStrikes() {
+        CombatPunishState s = newState();
+        s.restore(1, 2); // second punishment needs 3 strikes
+        check("restore-progress: level 1 kept", s.level() == 1);
+        check("restore-progress: 2 saved strikes kept", s.strikes() == 2);
+        check("restore-progress: one more strike punishes", s.strike(CombatPunishState.Kind.CPS, 2_000_000L) == CombatPunishState.Outcome.PUNISH);
+        check("restore-progress: level becomes 2", s.level() == 2);
+        check("restore-progress: strikes reset after punish", s.strikes() == 0);
+
+        CombatPunishState f = newState();
+        f.restore(0, 4); // first punishment needs 5 strikes
+        check("restore-progress: 4/5 kept on first cycle", f.strikes() == 4);
+        check("restore-progress: 5th strike punishes", f.strike(CombatPunishState.Kind.CPS, 2_000_000L) == CombatPunishState.Outcome.PUNISH);
     }
 
     // Mirrors CombatPunishService.halve(): BASE is reduced so the FINAL damage is exactly x0.5.
