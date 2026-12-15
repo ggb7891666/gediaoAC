@@ -153,6 +153,7 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
         d.safeX = to.getX(); d.safeY = to.getY(); d.safeZ = to.getZ();
         d.safeYaw = to.getYaw(); d.safePitch = to.getPitch();
         d.teleportUntil = now + 300_000_000L;
+        d.teleportWindowFlagged = false;
         d.clearMovementState();
         d.lastMoveNanos = now;
     }
@@ -189,9 +190,9 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
     }
 
     /**
-     * Immutable per-tick copy of entity positions. The Netty thread must never walk
+     * Immutable per-tick copy of entity boxes. The Netty thread must never walk
      * World.entityList itself, so right-click reach is measured against this snapshot.
-     * Layout: x, y, z, halfWidth, height.
+     * Layout: minX, minY, minZ, maxX, maxY, maxZ.
      */
     private volatile Map<Integer, double[]> entitySnapshot = new HashMap<Integer, double[]>();
 
@@ -199,17 +200,28 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
         return entitySnapshot;
     }
 
+    /** Only entities a client can right-click end up in the snapshot. */
+    private static boolean clickable(org.bukkit.entity.Entity e) {
+        return e instanceof org.bukkit.entity.LivingEntity
+                || e instanceof org.bukkit.entity.Hanging
+                || e instanceof org.bukkit.entity.Vehicle;
+    }
+
     private void snapshotEntities() {
         Map<Integer, double[]> map = new HashMap<Integer, double[]>();
-        for (Player p : Bukkit.getOnlinePlayers()) {
-            Location l = p.getLocation();
-            map.put(p.getEntityId(), new double[]{l.getX(), l.getY(), l.getZ(), 0.3D, 1.8D});
-        }
         for (World w : Bukkit.getWorlds()) {
             for (org.bukkit.entity.Entity e : w.getEntities()) {
-                if (e instanceof Player) continue;
-                Location l = e.getLocation();
-                map.put(e.getEntityId(), new double[]{l.getX(), l.getY(), l.getZ(), 0.4D, 1.2D});
+                if (!clickable(e)) continue;
+                // Real collision box: a fixed 0.8 x 1.2 box under-reported armour stands (1.975
+                // tall) and ghasts (4 tall), so clicks from above slipped through the range check.
+                AxisAlignedBB box;
+                try {
+                    box = ((org.bukkit.craftbukkit.v1_8_R3.entity.CraftEntity) e).getHandle().getBoundingBox();
+                } catch (Throwable t) {
+                    continue;
+                }
+                if (box == null) continue;
+                map.put(e.getEntityId(), new double[]{box.a, box.b, box.c, box.d, box.e, box.f});
             }
         }
         entitySnapshot = map;
