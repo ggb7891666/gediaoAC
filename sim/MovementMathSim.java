@@ -25,6 +25,7 @@ public final class MovementMathSim {
         cadenceHasNoBonus();
         creditDrainsAtPacketRate();
         creditSurvivesLagBurst();
+        spendCapKeepsJumpsSmall();
         legitSprintKeepsCredit();
         teleportFall();
         hoverClimb();
@@ -40,6 +41,7 @@ public final class MovementMathSim {
         check("dt: 150ms is three ticks", SpeedBudget.dtTicks(150L) == 3.0D);
         check("dt: 20ms is 0.4 ticks, not a whole tick", Math.abs(SpeedBudget.dtTicks(20L) - 0.4D) < 1e-9);
         check("dt: 5ms is 0.1 ticks", Math.abs(SpeedBudget.dtTicks(5L) - 0.1D) < 1e-9);
+        check("dt: 1ms is 0.02 ticks, not 0.05", Math.abs(SpeedBudget.dtTicks(1L) - 0.02D) < 1e-9);
         check("dt: long gap clamps at three ticks", SpeedBudget.dtTicks(900L) == 3.0D);
     }
 
@@ -63,6 +65,8 @@ public final class MovementMathSim {
         check("cadence: 80ms sustains the same 7.40 b/s", Math.abs(at80 - at50) < 1e-6);
         check("cadence: 100 packets/s sustains 7.40 b/s, not 37", Math.abs(at10 - at50) < 1e-6);
         check("cadence: 200 packets/s sustains 7.40 b/s", Math.abs(at5 - at50) < 1e-6);
+        double at1 = SpeedBudget.throughput(BASE, 1L);
+        check("cadence: 1000 packets/s sustains 7.40 b/s, not 18.5", Math.abs(at1 - at50) < 1e-6);
         // Old formula: constant 0.03 per packet plus a 1.0 tick floor.
         double old10 = (BASE * 1.0D + 0.03D) * 100.0D;
         check("cadence: the old formula gave 37 b/s at 100 packets/s", Math.abs(old10 - 37.0D) < 1e-9);
@@ -83,8 +87,9 @@ public final class MovementMathSim {
             if (credit > cap) credit = cap;
             credit += SpeedBudget.refill(BASE, dt);
             if (credit > cap * 1.5D) credit = cap * 1.5D;
-            if (dh > credit) {
-                buffer += dh - credit;
+            double spend = Math.min(credit, SpeedBudget.spendCap(BASE));
+            if (dh > spend) {
+                buffer += dh - spend;
                 credit = 0.0D;
                 if (buffer > BUFFER && flaggedAt < 0) flaggedAt = packet;
             } else {
@@ -99,6 +104,10 @@ public final class MovementMathSim {
         double move10 = simulate(BASE, 10L, 0.185D, 200);   // 37 b/s at 100 packets/s, 2 s
         check("credit: honest sprint never flags", move50 < 0.0D);
         check("credit: 37 b/s is flagged", move10 >= 0.0D);
+
+        // 1000 packets/s with 0.0185 each was free under the old 0.05 tick floor (18.5 b/s).
+        double micro = simulate(0.34D, 1L, 0.0185D, 3000);
+        check("credit: 1000 packets/s micro-steps are flagged", micro >= 0.0D);
     }
 
     /** A 600 ms stall then a burst of packets must not be mistaken for speed. */
@@ -114,8 +123,9 @@ public final class MovementMathSim {
             if (credit > cap) credit = cap;
             credit += SpeedBudget.refill(BASE, dt);
             if (credit > cap * 1.5D) credit = cap * 1.5D;
-            if (dh > credit) {
-                buffer += dh - credit;
+            double spend = Math.min(credit, SpeedBudget.spendCap(BASE));
+            if (dh > spend) {
+                buffer += dh - spend;
                 credit = 0.0D;
                 if (buffer > BUFFER) flagged++;
             } else {
@@ -124,6 +134,13 @@ public final class MovementMathSim {
             }
         }
         check("lag: a 600 ms stall plus 12 catch-up packets is not flagged", flagged == 0);
+    }
+
+    /** A banked pool must not be spendable as one instant jump. */
+    private static void spendCapKeepsJumpsSmall() {
+        check("spend: one packet may spend at most 2.34", Math.abs(SpeedBudget.spendCap(BASE) - 2.34D) < 1e-9);
+        check("spend: the cap sits below teleport.max-distance 3.0", SpeedBudget.spendCap(BASE) < 3.0D);
+        check("spend: a 600 ms client stall (1.68) still fits", SpeedBudget.spendCap(BASE) > 1.68D);
     }
 
     /** Sprinting on a clean 20 ticks/s connection must never drain the credit. */
@@ -169,8 +186,9 @@ public final class MovementMathSim {
             if (credit > cap) credit = cap;
             credit += SpeedBudget.refill(base, dtMs);
             if (credit > cap * 1.5D) credit = cap * 1.5D;
-            if (dh > credit) {
-                buffer += dh - credit;
+            double spend = Math.min(credit, SpeedBudget.spendCap(base));
+            if (dh > spend) {
+                buffer += dh - spend;
                 credit = 0.0D;
                 if (buffer > BUFFER) return packet;
             } else {
