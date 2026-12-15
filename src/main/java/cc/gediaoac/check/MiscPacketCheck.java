@@ -45,13 +45,13 @@ public final class MiscPacketCheck {
 
     /** @return true when the client right-clicked an entity it cannot reach. */
     private boolean interactTooFar(PlayerData d, int entityId) {
-        double[] pos = plugin.entitySnapshot().get(entityId);
-        if (pos == null) return false;
+        double[] box = plugin.entitySnapshot().get(entityId);
+        if (box == null) return false;
         double eye = d.y + (d.sneaking ? Geometry.EYE_HEIGHT_SNEAK : Geometry.EYE_HEIGHT);
         double pad = Geometry.PICK_EXPAND;
         double dist = Geometry.pointToBox(d.x, eye, d.z,
-                pos[0] - pos[3] - pad, pos[1] - pad, pos[2] - pos[3] - pad,
-                pos[0] + pos[3] + pad, pos[1] + pos[4] + pad, pos[2] + pos[3] + pad);
+                box[0] - pad, box[1] - pad, box[2] - pad,
+                box[3] + pad, box[4] + pad, box[5] + pad);
         if (dist > INTERACT_RANGE) {
             plugin.alerts().flag(d, "BadPackets", String.format("interact d=%.2f", dist));
             return true;
