@@ -4,7 +4,7 @@
 
 | 类别 | 内容 |
 |---|---|
-| movement | 速度、飞行/悬空移动、Step；强制疾跑不做 sprint 状态校验 |
+| movement | 速度、飞行/悬空移动、Step；强制疾跑不做 sprint 状态校验，速度预算按包间隔折算 |
 | nofall | 客户端在空中伪造 ground=true 规避摔落伤害 |
 | velocity | 反击退（S12 期望位移 vs 实际位移） |
 | badpackets | 畸形数据包（NaN/Infinity、俯仰、坐标、C08/C09/C13 等） |
@@ -54,23 +54,32 @@ javac -encoding UTF-8 -d /tmp/gdsim sim/CombatPunishSim.java \
 java -cp /tmp/gdsim CombatPunishSim   # 70 项断言
 ```
 
+移动预算的纯数学部分另有 `sim/MovementMathSim.java`（不依赖 Bukkit）：
+
+```bash
+mkdir -p /tmp/gdmove
+javac -encoding UTF-8 -d /tmp/gdmove sim/MovementMathSim.java \
+  src/main/java/cc/gediaoac/util/SpeedBudget.java
+java -cp /tmp/gdmove MovementMathSim   # 30 项断言
+```
+
 ## 配置
 
 首次启动生成 `plugins/gediaoAC/config.yml`。默认值：
 
 | 项 | 默认 |
 |---|---|
-| movement.max-speed | 0.36/tick |
-| movement.sprint-jump-speed | 0.52（起跳后 150ms 内） |
-| fly.hover-horizontal / vertical | 0.02 / 0.02（真正悬空静止才豁免） |
+| movement.max-speed | 0.34/tick |
+| movement.sprint-jump-speed | 0.48（起跳后 150ms 内，空中 1-4 tick 用 0.37 档） |
+| fly.hover-horizontal / vertical | 0.02 / 0.02（只在 max-jump-height 1.35 以内成立的悬停） |
 | fly.max-jump-height | 1.35 |
 | fly.max-air-rise-ticks | 8 |
 | fly.glide-air-ticks | 12 |
 | nofall.enabled / tolerance | true / 0.10 |
 | step.max-step | 0.65 |
 | timer.max-position-packets-3s | 63 |
-| timer.max-burst-packets | 6 / 100ms |
-| teleport.max-distance / vertical | 3.0 / 2.0 |
+| timer.max-burst-packets | 6 / 100ms（C03/C05 也计入） |
+| teleport.max-distance / vertical | 3.0 / 2.0（向下 4.5，终端下落 3.85/tick 不误判） |
 | velocity.min-ratio | 0.75 |
 | velocity.window-ms | 100（加 ping，最多 300） |
 | reach.max-reach | 3.10 |
@@ -83,7 +92,7 @@ java -cp /tmp/gdsim CombatPunishSim   # 70 项断言
 | punish.combat.strikes-first / second / others | 5 / 3 / 2 |
 | punish.combat.strike-cooldown-ms | 1000 |
 | punish.setback | true |
-| punish.violation-window-seconds | 60（仅用于拉回判定） |
+| punish.violation-window-seconds | 60（滑动窗口，仅用于拉回判定） |
 | alerts.player-vl | false（开启后向玩家发英文 Cheat Level 提示） |
 | exempt.players | 空（按玩家名豁免，不区分大小写） |
 | exempt.uuids | 空（按 UUID 豁免） |
@@ -108,23 +117,34 @@ exempt:
 - Netty `ChannelDuplexHandler` 注入在 `packet_handler` 之前；入站检查/取消，出站观察 S12/S08/S07。
 - 每 tick 主线程写 `PlayerData` 快照（液体、梯子、载具、allowFlight、药水、冰、粘液、墙、头顶、支撑面高度）；包线程只读快照，不跨线程调 Bukkit API。
 - 不使用 C0F 事务确认、不使用 S32 面包、不用 `ping <= 0` 门控，因此交易/延迟类 Disabler 无效。
+- 无位置包（C03 flying / C05 look）只更新朝向：不写 `onGround`、不碰 `airTicks/groundTicks/takeoffY`，也不参与 NoFall 判定。它计入 100ms burst 并把 `lastMoveNanos` 往前推，所以 `C04(ground=false)+C03(ground=true)` 这种组合既冻不住滞空时间，也换不到 3 tick 的 dt 补贴。
+- 丢包不推进基线：被判 Speed/Step/Fly 的包会被取消，服务端位置没变，所以 `d.x/d.y/d.z` 保持在上一个被接受的位置，直到拉回、传送或客户端自己回到合法位置。旧版边丢边推进基线的写法会让后续 `dh` 相对客户端计算，判据全部失真。
+- 速度预算按小数 tick 折算（`dtMs/50`，1~3 tick 封顶），不再把 80ms 四舍五入成 2 tick：20 包/秒和 12.5 包/秒的单位时间预算现在一致，慢发包占不到便宜。
+- hover 只在 `py - takeoffY <= max-jump-height` 时成立，0.02/tick 的无限爬升会在 1.35 格后退出 hover 并被 Fly 判掉。
+- 史莱姆只豁免「真实落地弹起后 200ms 内的垂直判定」（`slimeBounceUntil`），水平速度照常进 Speed，史莱姆柱不再能一路爬。冰面仍然只跳过 Speed。
+- 击退窗口贴墙/顶头不再整窗豁免，改成把 `min-ratio` 乘 0.6；`required` 用 `preSpeed*0.5 + h*ratio`（原版击退会先把击退前速度减半，按全额算会误伤疾跑被击的人）。
+- Reach 的延迟补偿只对 `ping >= 60ms` 的玩家开启（取最近 2 tick 的最小值）；干净连接只用最新位置，不能瞄着上一 tick 的旧位置白拿 0.28 格。
+- Teleport 向下单独用 `max-down 4.5`：1.8 终端下落 3.85/tick，旧版 `|dy| > 2.0` 会让正常跳伞/掉坑必挂并拉回。
+- 违规计数是滑动窗口：每次 flag 都会把窗口起点往前推，玩家停手后 VL 会自然消退，不会在「可拉回」状态里滞留满 60 秒。
 - 不使用 C0A 计数，CPS 只数 C02 ATTACK。
 - 只信服务端发出的 S08 传送；客户端自己发的大位移一律 Teleport 判定且不更新基线。
 - 悬空静止（水平 ≤0.02、垂直 ≤0.02）不判 Fly、不拉回；悬空移动/上升按 Fly 处理。
 - NoFall：客户端 `ground=true` 与服务器实际支撑面不符时先挂起，等下一 tick 服务器应用位置后再校验，避免正常落地被误判。支撑面高度取 NMS 方块真实碰撞箱（箱子 0.875、栅栏/墙 1.5、床、耕地上表层、上下半砖），不再只按 `Material.isSolid()` 猜整格高度，落在这些方块上不会被当成悬空。
-- Speed/Step/Fly 丢包时更新客户端基线，避免把连续速度包累计成假 Teleport。
 - Reach 对玩家走 C02 包（目标位置历史 + 延迟补偿），对生物在 `EntityDamageByEntityEvent` 里用 NMS 包围盒判定，两者不会重复计次。
 
 ## 测试结论（本机 1.8.8 服务端 + minecraft-protocol 发包）
 
 | 用例 | 结果 |
 |---|---|
-| 正常行走 40 tick（0.28/tick） | 无告警 |
-| 普通跳跃（0.42 起跳、水平 0.28） | 无告警 |
+| 正常行走 60 tick（0.28/tick） | 无告警 |
+| 正常跳跃弧线（dy 0.42 递减、水平 0.28） | 无告警 |
+| 原地站立 60 tick | 无告警 |
 | 悬空静止 40 tick（ground=false、位置不变） | 无 Fly、无拉回 |
 | 站在箱子（0.875）/上、下半砖上 ground=true | 无 NoFall（按真实碰撞箱取支撑面） |
-| 躲在箱子里（脚所在方块放箱子） | 无 NoFall |
 | 空中伪造 ground=true（NoFall） | NoFall（下一 tick 校验后告警） |
+| C04(ground=false)+C03(ground=true) 逐 tick 上升 0.10 | Fly（air=9 rise=0.90），滞空时间不再被冻结 |
+| 悬停 0.02/tick 慢爬 | Fly（air=68 rise=1.36，超过 1.35 后退出 hover） |
+| 80ms 一包、每包 0.60 格 | Speed（3.000>1.050 起，之后持续） |
 | 悬空上升 0.1/tick | Fly（air=9, dy=0.10） |
 | ground=true 欺骗 + 悬空横移 0.13 | Fly（air=13） |
 | 速度 0.65/tick | Speed（0.650>0.390） |
@@ -143,11 +163,12 @@ exempt:
 
 ## 已知边界
 
-- 没有 Grim 的完整 prediction 引擎：低于 0.36/tick 的慢速、悬空 0.02/tick 以内的漂移、超过 75% 的部分反击退不会判定。
+- 没有 Grim 的完整 prediction 引擎：低于 0.34/tick 的慢速、悬空 1.35 格以内的 0.02/tick 漂移、超过 25% 的部分反击退不会判定。
 - 不做 Aim/Rotation/Scaffold/NoSlow/墙与视线检查（按需求排除）。
-- 悬空静止被允许，这是需求；但悬空移动会在 12 tick 后判 Fly。
-- 冰面/粘液块上跳过速度检查，避免合法加速误报。
-- 检测到违规：移动类拉回，CPS 减伤、Reach 拉长该玩家自己的攻击间隔，均持续 60 秒；不 ban、不踢出。
+- 悬空静止被允许，这是需求；但只在起跳高度 1.35 格以内算悬停，之后无论是横移还是 0.02/tick 的慢爬都会判 Fly。
+- 冰面跳过速度检查（冰上本来就滑）；粘液块只豁免落地弹起后 200ms 的垂直判定，水平仍走 Speed。
+- 检测到违规：移动类拉回（丢包后服务端基线不动，客户端会被反复判到直到拉回），CPS 减伤、Reach 拉长该玩家自己的攻击间隔，均持续 60 秒；不 ban、不踢出。
+- 载具内不再豁免 Reach/CPS，但移动类（Speed/Fly/Step）仍然跳过，因为 1.8 的载具位移由容器实体驱动。
 - 生物（僵尸/动物/盔甲架等非玩家 LivingEntity）的攻击距离在 EntityDamageByEntityEvent 里判定，判定阈值比玩家多 0.10 容差，因为客户端瞄准的是上一 tick 的生物位置；玩家目标仍走包检测，不会重复计次。
 - 战斗处罚对生物目标同样生效：减伤和 20 tick 攻击间隔都按目标实体单独记。
 - 战斗处罚只覆盖近战：弓箭、雪球、钓鱼竿等投射物的 `damager` 不是玩家，不触发 CPS/Reach 处罚，也不减伤。
