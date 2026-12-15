@@ -14,14 +14,17 @@ public final class SpeedBudget {
     /** Extra allowance per tick for jump/step edges. Scaled by time, never per packet. */
     public static final double SLACK_PER_TICK = 0.03D;
 
-    /** Shortest span credited to one packet. Below ~2.5 ms there is nothing to gain. */
-    public static final double MIN_DT_TICKS = 0.05D;
+    /** Shortest span credited to one packet. A 1 ms packet earns 1 ms, not 2.5 ms. */
+    public static final double MIN_DT_TICKS = 0.002D;
 
     /** Longest span credited to one packet (a 150 ms gap already covers three ticks). */
     public static final double MAX_DT_TICKS = 3.0D;
 
     /** Credit ceiling in ticks: absorbs a ~600 ms lag burst, too small to fund sustained speed. */
     public static final double CREDIT_TICKS = 12.0D;
+
+    /** Most credit one packet may spend, so a banked pool cannot be cashed in as a 3 block jump. */
+    public static final double SPEND_TICKS = 6.0D;
 
     private SpeedBudget() {
     }
@@ -39,6 +42,11 @@ public final class SpeedBudget {
     /** Per-packet allowance at this cadence; identical to {@link #refill} and kept for callers. */
     public static double allowed(double base, long dtMs) {
         return refill(base, dtMs);
+    }
+
+    /** Instantaneous spend limit for one packet; below the 3.0 teleport distance on purpose. */
+    public static double spendCap(double base) {
+        return base * SPEND_TICKS + 0.30D;
     }
 
     /** Ceiling of stored credit, so a burst cannot bank more than a short lag spike. */
