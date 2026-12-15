@@ -11,7 +11,6 @@ import net.minecraft.server.v1_8_R3.PacketPlayInBlockPlace;
 import net.minecraft.server.v1_8_R3.PacketPlayInFlying;
 import net.minecraft.server.v1_8_R3.PacketPlayInHeldItemSlot;
 import net.minecraft.server.v1_8_R3.PacketPlayInSteerVehicle;
-import net.minecraft.server.v1_8_R3.PacketPlayInTransaction;
 import net.minecraft.server.v1_8_R3.PacketPlayInUseEntity;
 import net.minecraft.server.v1_8_R3.PacketPlayOutEntityVelocity;
 import net.minecraft.server.v1_8_R3.PacketPlayOutPosition;
@@ -69,9 +68,6 @@ public final class PacketInterceptor extends ChannelDuplexHandler {
         }
         if (packet instanceof PacketPlayInAbilities) {
             return plugin.checks().onAbilities(data, (PacketPlayInAbilities) packet);
-        }
-        if (packet instanceof PacketPlayInTransaction) {
-            return plugin.checks().onTransaction(data, (PacketPlayInTransaction) packet);
         }
         if (packet instanceof PacketPlayInHeldItemSlot) {
             return plugin.checks().onHeldSlot(data, (PacketPlayInHeldItemSlot) packet);

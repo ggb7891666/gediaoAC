@@ -9,7 +9,6 @@ import net.minecraft.server.v1_8_R3.PacketPlayInBlockPlace;
 import net.minecraft.server.v1_8_R3.PacketPlayInFlying;
 import net.minecraft.server.v1_8_R3.PacketPlayInHeldItemSlot;
 import net.minecraft.server.v1_8_R3.PacketPlayInSteerVehicle;
-import net.minecraft.server.v1_8_R3.PacketPlayInTransaction;
 import net.minecraft.server.v1_8_R3.PacketPlayInUseEntity;
 import net.minecraft.server.v1_8_R3.PacketPlayOutEntityVelocity;
 import net.minecraft.server.v1_8_R3.PacketPlayOutPosition;
@@ -58,10 +57,6 @@ public final class CheckManager {
 
     public boolean onAbilities(PlayerData d, PacketPlayInAbilities p) {
         return misc.onAbilities(d, p);
-    }
-
-    public boolean onTransaction(PlayerData d, PacketPlayInTransaction p) {
-        return misc.onTransaction(d, p);
     }
 
     public boolean onHeldSlot(PlayerData d, PacketPlayInHeldItemSlot p) {
