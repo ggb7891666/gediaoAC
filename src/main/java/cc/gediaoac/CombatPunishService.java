@@ -20,8 +20,8 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>CPS punishment halves the offender's outgoing melee damage (players and mobs alike) for a minute; Reach
  * punishment stretches the offender's own attack interval on a victim to 20 ticks (1 s),
- * nobody else's hits on that victim are affected. Whitelisted players are never punished and
- * whitelisted victims are never altered.</p>
+ * nobody else's hits on that victim are affected. Whitelisted players are never punished; as
+ * victims they are exempt from the 20-tick gate, but the offender's damage penalty still applies.</p>
  */
 public final class CombatPunishService implements Listener {
 
@@ -33,8 +33,12 @@ public final class CombatPunishService implements Listener {
 
     /** uuid -> last saved punishment level; kept so a relog cannot reset the escalation. */
     private final ConcurrentHashMap<UUID, Integer> levels = new ConcurrentHashMap<UUID, Integer>();
+    /** uuid -> strike progress inside the current threshold; without this a relog resets 4/5 to 0/5. */
+    private final ConcurrentHashMap<UUID, Integer> strikes = new ConcurrentHashMap<UUID, Integer>();
     /** uuid -> {damage-half until, victim i-frame until}; keeps a running punishment across relogs. */
     private final ConcurrentHashMap<UUID, long[]> windows = new ConcurrentHashMap<UUID, long[]>();
+    /** Coalesces the frequent strike saves into one YAML write per tick at most. */
+    private volatile boolean saveQueued;
 
     public CombatPunishService(GediaoACPlugin plugin) {
         this.plugin = plugin;
@@ -47,7 +51,10 @@ public final class CombatPunishService implements Listener {
             for (String key : store.getConfigurationSection("players").getKeys(false)) {
                 try {
                     UUID id = UUID.fromString(key);
-                    levels.put(id, Math.max(0, store.getInt("players." + key + ".level", 0)));
+                    int level = Math.max(0, store.getInt("players." + key + ".level", 0));
+                    int savedStrikes = Math.max(0, store.getInt("players." + key + ".strikes", 0));
+                    levels.put(id, level);
+                    strikes.put(id, savedStrikes);
                     long half = store.getLong("players." + key + ".half-until", 0L);
                     long iframe = store.getLong("players." + key + ".iframe-until", 0L);
                     if (half > 0L || iframe > 0L) {
@@ -62,17 +69,28 @@ public final class CombatPunishService implements Listener {
 
     // ------------------------------------------------------------------ state plumbing
 
-    /** Called on join: applies the current config and restores the persisted level/windows. */
+    /** Called on join: applies the current config and restores the persisted level/windows/strikes. */
     public void onJoin(PlayerData d) {
         applyRules(d);
         Integer saved = levels.get(d.uuid);
-        if (saved != null && saved > 0) {
-            d.combatPunish.restore(saved, 0);
+        Integer savedStrikes = strikes.get(d.uuid);
+        if ((saved != null && saved > 0) || (savedStrikes != null && savedStrikes > 0)) {
+            d.combatPunish.restore(saved == null ? 0 : saved, savedStrikes == null ? 0 : savedStrikes);
         }
         long[] w = windows.get(d.uuid);
         if (w != null) {
             d.combatPunish.restoreWindows(w[0], w[1]);
         }
+    }
+
+    /** Called on quit: keeps unfinished strike progress so rejoining cannot reset it. */
+    public void onQuit(PlayerData d) {
+        int level = d.combatPunish.level();
+        int progress = d.combatPunish.strikes();
+        if (level <= 0 && progress <= 0) return;
+        levels.put(d.uuid, level);
+        strikes.put(d.uuid, progress);
+        queueSave();
     }
 
     /** Called after /gediaoac reload: config only, in-memory progress untouched. */
@@ -93,25 +111,50 @@ public final class CombatPunishService implements Listener {
         final CombatPunishState.Kind kind = "CPS".equals(check)
                 ? CombatPunishState.Kind.CPS : CombatPunishState.Kind.REACH;
         CombatPunishState.Outcome outcome = d.combatPunish.strike(kind, System.currentTimeMillis());
+        if (outcome == CombatPunishState.Outcome.NONE) return;
+
+        // Persist the progress even before the punishment fires, so a relog cannot clear 4/5.
+        strikes.put(d.uuid, d.combatPunish.strikes());
+        queueSave();
         if (outcome != CombatPunishState.Outcome.PUNISH) return;
 
         final int level = d.combatPunish.level();
         levels.put(d.uuid, level);
         long[] w = new long[]{d.combatPunish.halfUntilMs(), d.combatPunish.iframeUntilMs()};
         windows.put(d.uuid, w);
-        plugin.queue(new Runnable() {
-            @Override
-            public void run() {
-                save();
-            }
-        });
-        plugin.alerts().combatPunish(d, level, kind == CombatPunishState.Kind.CPS ? "damage-x0.5" : "attack-interval-20t",
+        plugin.alerts().combatPunish(d, level,
+                kind == CombatPunishState.Kind.CPS
+                        ? "damage-x" + trim(plugin.settings().combatDamageMultiplier)
+                        : "attack-interval-" + plugin.settings().combatReachIframeTicks + "t",
                 plugin.settings().combatPunishDurationMs / 1000L);
     }
 
+    private static String trim(double value) {
+        String s = String.valueOf(Math.round(value * 100.0D) / 100.0D);
+        return s.endsWith(".0") ? s.substring(0, s.length() - 2) : s;
+    }
+
+    /** One shared save at most once per tick, no matter how many strikes were credited. */
+    private void queueSave() {
+        if (saveQueued) return;
+        saveQueued = true;
+        plugin.queue(new Runnable() {
+            @Override
+            public void run() {
+                saveQueued = false;
+                save();
+            }
+        });
+    }
+
     private void save() {
-        for (UUID id : levels.keySet()) {
-            store.set("players." + id + ".level", levels.get(id));
+        java.util.Set<UUID> ids = new java.util.HashSet<UUID>(levels.keySet());
+        ids.addAll(strikes.keySet());
+        for (UUID id : ids) {
+            Integer level = levels.get(id);
+            store.set("players." + id + ".level", level == null ? 0 : level);
+            Integer progress = strikes.get(id);
+            store.set("players." + id + ".strikes", progress == null ? 0 : progress);
             long[] w = windows.get(id);
             if (w != null) {
                 store.set("players." + id + ".half-until", w[0]);
@@ -137,17 +180,21 @@ public final class CombatPunishService implements Listener {
         if (!st.combatPunishEnabled) return;
         if (!(e.getEntity() instanceof LivingEntity)) return;
 
-        if (e.getEntity() instanceof Player) {
-            PlayerData vd = plugin.data((Player) e.getEntity());
-            // A whitelisted victim is left completely alone: no i-frame change, no interference.
-            if (vd == null || vd.exempt || vd.dead) return;
+        LivingEntity victim = (LivingEntity) e.getEntity();
+        boolean victimExempt = false;
+        if (victim instanceof Player) {
+            PlayerData vd = plugin.data((Player) victim);
+            if (vd == null || vd.dead) return;
+            // A whitelisted victim is never given the 20-tick gate; the attacker's own damage
+            // penalty still applies, otherwise "only hit whitelisted players" would bypass it.
+            victimExempt = vd.exempt;
         }
         if (!(e.getDamager() instanceof Player)) return;
 
         PlayerData ad = plugin.data((Player) e.getDamager());
         if (ad == null || ad.exempt || ad.dead) return;
 
-        final int targetId = e.getEntity().getEntityId();
+        final int targetId = victim.getEntityId();
         final long now = System.currentTimeMillis();
         final boolean reachPunished = ad.combatPunish.iframesActive(now);
 
@@ -155,7 +202,7 @@ public final class CombatPunishService implements Listener {
         // keyed by victim, so only this offender's own follow-up hit on this victim bounces:
         // everyone else still hits the victim at normal speed. Vanilla 1.8 already stops ~10 of
         // the 20 ticks, this enforces the remaining ones.
-        if (reachPunished && ad.reachIframes.blocked(targetId, now)) {
+        if (!victimExempt && reachPunished && ad.reachIframes.blocked(targetId, now)) {
             e.setCancelled(true);
             return;
         }
@@ -163,7 +210,7 @@ public final class CombatPunishService implements Listener {
         if (ad.combatPunish.damageHalved(now)) {
             halve(e, st.combatDamageMultiplier);
         }
-        if (reachPunished) {
+        if (!victimExempt && reachPunished) {
             ad.reachIframes.arm(targetId, now, CombatPunishState.ticksToMs(st.combatReachIframeTicks));
         }
     }
