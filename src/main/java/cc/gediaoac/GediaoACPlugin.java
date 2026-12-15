@@ -4,7 +4,10 @@ import cc.gediaoac.check.CheckManager;
 import cc.gediaoac.check.MobReachListener;
 import cc.gediaoac.data.PlayerData;
 import cc.gediaoac.net.PacketInterceptor;
+import net.minecraft.server.v1_8_R3.AxisAlignedBB;
+import net.minecraft.server.v1_8_R3.BlockPosition;
 import net.minecraft.server.v1_8_R3.EntityPlayer;
+import net.minecraft.server.v1_8_R3.IBlockData;
 import org.bukkit.Bukkit;
 import org.bukkit.ChatColor;
 import org.bukkit.Location;
@@ -13,6 +16,7 @@ import org.bukkit.World;
 import org.bukkit.block.Block;
 import org.bukkit.command.Command;
 import org.bukkit.command.CommandSender;
+import org.bukkit.craftbukkit.v1_8_R3.CraftWorld;
 import org.bukkit.craftbukkit.v1_8_R3.entity.CraftPlayer;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -130,7 +134,10 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
         Player p = e.getPlayer();
         uninject(p);
         PlayerData d = players.remove(p.getUniqueId());
-        if (d != null) byEntityId.remove(d.entityId);
+        if (d != null) {
+            byEntityId.remove(d.entityId);
+            if (combatPunish != null) combatPunish.onQuit(d);
+        }
     }
 
     @EventHandler(priority = EventPriority.MONITOR, ignoreCancelled = true)
@@ -259,6 +266,51 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
     }
 
     private static double supportTop(World world, Location loc, Block feet, Block below) {
+        double limit = loc.getY() + 0.1D;
+        double top = Double.NaN;
+        boolean nmsOk = false;
+        // Real collision boxes first: chests (0.875), fences/walls (1.5), beds, farmland and
+        // top-half slabs are not "solid full blocks", so a material check alone used to report
+        // "no support" and turn a normal landing into a NoFall false positive.
+        try {
+            net.minecraft.server.v1_8_R3.World nms = ((CraftWorld) world).getHandle();
+            double belowTop = collisionTop(nms, below.getX(), below.getY(), below.getZ());
+            if (!Double.isNaN(belowTop)) {
+                nmsOk = true;
+                // A block the player is standing in (chest at feet level) must not outrank the
+                // real floor underneath, so every candidate is validated on its own.
+                if (belowTop <= limit) top = belowTop;
+            }
+            double feetTop = collisionTop(nms, feet.getX(), feet.getY(), feet.getZ());
+            if (!Double.isNaN(feetTop)) {
+                nmsOk = true;
+                if (feetTop <= limit && (Double.isNaN(top) || feetTop > top)) top = feetTop;
+            }
+        } catch (Throwable ignored) {
+            // fall through to the material approximation
+        }
+        if (!nmsOk) {
+            double material = materialTop(feet, below, loc.getY());
+            if (!Double.isNaN(material) && material <= limit) top = material;
+        }
+        return top;
+    }
+
+    /** Top of the block's actual collision box at this position; NaN when it has none. */
+    private static double collisionTop(net.minecraft.server.v1_8_R3.World world, int x, int y, int z) {
+        BlockPosition pos = new BlockPosition(x, y, z);
+        IBlockData data = world.getType(pos);
+        if (data == null) return Double.NaN;
+        net.minecraft.server.v1_8_R3.Block block = data.getBlock();
+        // 1.8 keeps one Block instance per type, so the cached min/max fields must be
+        // rebuilt for this exact position before reading the box.
+        block.updateShape(world, pos);
+        AxisAlignedBB box = block.a(world, pos, data);
+        return box == null ? Double.NaN : box.e;
+    }
+
+    /** Material-only approximation, used when NMS access fails for any reason. */
+    private static double materialTop(Block feet, Block below, double playerY) {
         double top = Double.NaN;
         if (below.getType().isSolid()) top = below.getY() + 1.0D;
         Material ft = feet.getType();
@@ -269,14 +321,13 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
             } else if (ft.name().contains("STAIRS")) {
                 double upper = feet.getY() + 1.0D;
                 double lower = feet.getY() + 0.5D;
-                fTop = Math.abs(loc.getY() - upper) < Math.abs(loc.getY() - lower) ? upper : lower;
+                fTop = Math.abs(playerY - upper) < Math.abs(playerY - lower) ? upper : lower;
             } else {
                 fTop = feet.getY() + 1.0D;
             }
             if (Double.isNaN(top) || fTop > top) top = fTop;
         }
-        // Never treat a support above the player's feet as ground.
-        return (!Double.isNaN(top) && top <= loc.getY() + 0.1D) ? top : Double.NaN;
+        return top;
     }
 
     private static boolean isLiquid(Material m) {
