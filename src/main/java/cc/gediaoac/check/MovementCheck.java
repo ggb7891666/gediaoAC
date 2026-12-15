@@ -106,7 +106,12 @@ public final class MovementCheck {
                 // A packet that was already in flight before the teleport: discard it.
                 return true;
             }
-            flag(d, "Teleport", String.format("jump=%.2f", Geometry.horizontal(px - d.tpX, pz - d.tpZ)));
+            // One flag per teleport: the packet is dropped either way, and a client that kept
+            // running before the S08 arrived used to stack the VL to hundreds in a second.
+            if (!d.teleportWindowFlagged) {
+                d.teleportWindowFlagged = true;
+                flag(d, "Teleport", String.format("jump=%.2f", Geometry.horizontal(px - d.tpX, pz - d.tpZ)));
+            }
             return true;
         }
         if (d.teleportUntil > 0L) d.teleportUntil = 0L;
@@ -118,6 +123,15 @@ public final class MovementCheck {
         double dz = pz - d.z;
         double dh = Geometry.horizontal(dx, dz);
 
+        // The baseline is the last position the server applied. After a dropped packet the next
+        // dh is simply the distance the client covered while we refused to move it — the drop's
+        // own residue, not a teleport. Charging Teleport on top produced a second violation chain
+        // (VL 8.01 -> 19.17 -> 28.23) on a 1 ms packet client that was already being dropped.
+        long staleMs = (now - d.lastPosAcceptNanos) / 1_000_000L;
+        if (staleMs > 200L && dh > st.maxTeleportDistance) {
+            if (st.setback) plugin.requestSetback(d);
+            return true;
+        }
         if (st.teleportEnabled && (dh > st.maxTeleportDistance
                 || dy > st.maxTeleportVertical
                 || dy < -st.maxTeleportDown)) {
@@ -146,8 +160,12 @@ public final class MovementCheck {
                 double pot = 1.0D + st.speedPotion * (d.speedAmp + 1);
                 // Ice used to disable the gate completely, and ice is exactly where a client can
                 // drop its own blocks (scaffold) and slide at 60 blocks/s. A slide tops out near
-                // 0.9/tick, so 1.0 is a ceiling rather than a preference.
-                double base = (d.onIce ? 1.0D : st.maxSpeed) * pot;
+                // 0.9/tick, so 1.0 is a ceiling rather than a preference. Ice acceleration comes
+                // from friction, not from the potion, so the speed effect is damped there
+                // instead of scaling the whole 1.0 by 1.4 per level.
+                double base = d.onIce
+                        ? 1.0D * (1.0D + st.speedPotion * 0.5D * (d.speedAmp + 1))
+                        : st.maxSpeed * pot;
                 if (!d.onIce) {
                     if (now < d.sprintJumpUntil) {
                         base = Math.max(base, st.sprintJumpSpeed * pot);
@@ -245,12 +263,15 @@ public final class MovementCheck {
                 return true;
             }
         } else if (st.movementEnabled && d.inVehicle && !d.allowFlight) {
-            // Riding packets are mostly cosmetic (the server moves a passenger with the vehicle),
-            // so this only fires on values no boat reaches and never rubber-bands a rider.
-            if (dh > 2.8D * SpeedBudget.dtTicks(dtMs)) {
-                flag(d, "Speed", String.format("%.3f vehicle", dh));
+            // Riding packets do not move the server-side player (the vehicle carries it), so the
+            // packet can simply be dropped: an alert-only branch let a boat run at 56 blocks/s
+            // with no consequence at all. 2.2/tick is above an ice boat and far below the 3.0
+            // teleport line.
+            if (dh > 2.2D * SpeedBudget.dtTicks(dtMs)) {
+                d.speedCredit = 0D;
+                return true;
             }
-            d.speedCredit = Math.min(d.speedCredit, st.maxSpeed);
+            d.speedCredit = 0D;
         }
 
         // Timer runs before the knockback and baseline bookkeeping: a dropped packet was never
@@ -262,6 +283,7 @@ public final class MovementCheck {
         d.yaw = yaw; d.pitch = pitch;
         d.onGround = ground;
         d.lastMoveNanos = now;
+        d.lastPosAcceptNanos = now;
         d.lastDeltaY = dy;
         d.lastDeltaH = dh;
         updateSafe(d);
@@ -282,8 +304,8 @@ public final class MovementCheck {
         pruneBurst(d, now);
         int burst = d.burstPackets.size();
         if (burst > st.timerBurstPackets) {
-            if (now - d.timerFlagNanos > 500_000_000L) {
-                d.timerFlagNanos = now;
+            if (now - d.timerBurstFlagNanos > 500_000_000L) {
+                d.timerBurstFlagNanos = now;
                 flag(d, "Timer", "burst " + burst + "/" + st.timerBurstWindowMs + "ms");
             }
             if (burst > st.timerBurstPackets * 2) {
@@ -296,8 +318,8 @@ public final class MovementCheck {
         prunePackets(d, now);
         int packets = d.positionPackets.size();
         if (packets > st.timerMaxPackets3s) {
-            if (now - d.timerFlagNanos > 1_000_000_000L) {
-                d.timerFlagNanos = now;
+            if (now - d.timerPosFlagNanos > 1_000_000_000L) {
+                d.timerPosFlagNanos = now;
                 flag(d, "Timer", "position packets > " + st.timerMaxPackets3s + "/3s");
             }
             if (packets > st.timerMaxPackets3s * 3 / 2) {
@@ -320,6 +342,10 @@ public final class MovementCheck {
         d.speedCredit = 0D;
         d.speedBuffer = 0D;
         d.velocity.reset();
+        // Without clearing, the queue stays above the enforcement line and every following packet
+        // is dropped for the rest of the 3 s window even after the client calmed down.
+        d.positionPackets.clear();
+        d.burstPackets.clear();
         if (st.setback) plugin.requestSetback(d);
         return true;
     }
@@ -333,21 +359,21 @@ public final class MovementCheck {
         double cap = SpeedBudget.creditCap(base);
         if (d.speedCredit > cap) d.speedCredit = cap;
         d.speedCredit += SpeedBudget.refill(base, dtMs);
+        // Knockback is a one-shot allowance for this packet, never stored credit: pumping it into
+        // the pool let a single TNT hit bank 6.66 blocks and pay for a 6.7 block blink later.
+        double kbBonus = 0D;
         if (d.velocity.pending && now - d.velocity.startNanos <= d.velocity.windowNanos) {
             double kb = Geometry.horizontal(d.velocity.vx, d.velocity.vz);
-            d.speedCredit += kb * (d.velocity.maxHorizontal <= 0D ? 0.95D : 0.50D);
+            kbBonus = kb * (d.velocity.maxHorizontal <= 0D ? 0.95D : 0.50D);
         }
-        if (d.speedCredit > cap * 1.5D) d.speedCredit = cap * 1.5D;
-        // A banked pool must not be cashed in as one instant jump: at 12 ticks of credit the cap
-        // (4.4 blocks) sat above teleport.max-distance (3.0), so a client could idle 8 ticks and
-        // then blink 3 blocks with every check passing.
-        double spend = Math.min(d.speedCredit, SpeedBudget.spendCap(base));
+        // The spend limit follows the time the packet covers, not a constant per packet.
+        double spend = Math.min(d.speedCredit, SpeedBudget.spendCap(base, dtMs)) + kbBonus;
         if (dh > spend) {
             d.speedBuffer += dh - spend;
             d.speedCredit = 0D;
             return true;
         }
-        d.speedCredit -= dh;
+        d.speedCredit = Math.max(0D, d.speedCredit - dh);
         d.speedBuffer *= 0.7D;
         return false;
     }
