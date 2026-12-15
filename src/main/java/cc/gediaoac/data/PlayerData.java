@@ -83,8 +83,14 @@ public final class PlayerData {
      * Starts at zero: a fresh join must not hand out free distance, and a setback clears it.
      */
     public volatile double speedCredit;
-    /** Last Timer alert time, so a 200 packets/s client does not print one line per packet. */
-    public volatile long timerFlagNanos;
+    /** Last burst / 3 s packet-rate alert, kept apart so one does not mute the other. */
+    public volatile long timerBurstFlagNanos;
+    public volatile long timerPosFlagNanos;
+    /** One Teleport flag per server teleport, so in-flight packets cannot inflate the VL. */
+    public volatile boolean teleportWindowFlagged;
+
+    /** When a position packet was last applied; gaps mean the baseline is deliberately stale. */
+    public volatile long lastPosAcceptNanos;
 
     public final ConcurrentLinkedDeque<Long> positionPackets = new ConcurrentLinkedDeque<Long>();
     public final ConcurrentLinkedDeque<Long> burstPackets = new ConcurrentLinkedDeque<Long>();
@@ -116,6 +122,7 @@ public final class PlayerData {
         this.safeYaw = this.yaw;
         this.safePitch = this.pitch;
         this.lastMoveNanos = System.nanoTime();
+        this.lastPosAcceptNanos = this.lastMoveNanos;
         this.history.record(this.x, this.y, this.z, System.nanoTime());
     }
 
