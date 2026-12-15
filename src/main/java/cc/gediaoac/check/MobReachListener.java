@@ -34,7 +34,9 @@ public final class MobReachListener implements Listener {
         this.plugin = plugin;
     }
 
-    @EventHandler(priority = EventPriority.NORMAL, ignoreCancelled = true)
+    // Not ignoreCancelled: any plugin that cancels damage (region protection, god mode,
+    // another AC) used to hide every hit from this check.
+    @EventHandler(priority = EventPriority.HIGHEST, ignoreCancelled = false)
     public void onDamage(EntityDamageByEntityEvent e) {
         Settings st = plugin.settings();
         if (!st.reachEnabled) return;
@@ -46,7 +48,9 @@ public final class MobReachListener implements Listener {
 
         Player attacker = (Player) e.getDamager();
         PlayerData d = plugin.data(attacker);
-        if (d == null || d.exempt || d.dead || d.allowFlight || d.inVehicle) return;
+        // No inVehicle: sitting in a boat used to exempt every hit on a mob, so a player
+        // could keep a 10 block reach on animals for as long as he stayed in the boat.
+        if (d == null || d.exempt || d.dead || d.allowFlight) return;
 
         double eye = d.y + (d.sneaking ? Geometry.EYE_HEIGHT_SNEAK : Geometry.EYE_HEIGHT);
         double min = eyeToEntityBox(d.x, eye, d.z, e.getEntity());

@@ -26,14 +26,16 @@ public final class CombatCheck {
 
         boolean cancel = false;
 
-        if (st.cpsEnabled && !d.allowFlight) {
+        if (st.cpsEnabled) {
+            // Always record: gating the window on allow-flight let a client fly, burst clicks,
+            // land with an empty window and burst again.
             d.attackTimes.addLast(now);
             while (true) {
                 Long head = d.attackTimes.peekFirst();
                 if (head == null || now - head < 1_000_000_000L) break;
                 d.attackTimes.pollFirst();
             }
-            if (d.attackTimes.size() > st.maxCps) {
+            if (!d.allowFlight && d.attackTimes.size() > st.maxCps) {
                 plugin.alerts().flag(d, "CPS", d.attackTimes.size() + " attacks/1s");
                 plugin.combatPunish().onFlag(d, "CPS");
                 if (st.cpsBlock) cancel = true;
@@ -45,8 +47,11 @@ public final class CombatCheck {
             if (target != null && !target.exempt && !target.dead && target.history.size() > 0) {
                 // Lag compensation only for players that actually have lag: on a clean
                 // connection the newest position is used, so nobody can aim at where the
-                // target stood one tick ago and get a free 0.28 blocks.
-                int count = d.ping < 60 ? 1 : Math.max(1, st.reachLagCompTicks + 1);
+                // target stood one tick ago and get a free 0.28 blocks. The threshold is
+                // 100 ms, not 60: `ping` comes from the keep-alive the client answers, so a
+                // cheater can inflate it at will, and paying 100 ms of input delay is a real
+                // cost while 60 ms was not.
+                int count = d.ping < 100 ? 1 : Math.max(1, st.reachLagCompTicks + 1);
                 double[] xs = new double[count];
                 double[] ys = new double[count];
                 double[] zs = new double[count];
