@@ -1,3 +1,18 @@
+package cc.gediaoac.check;
+
+import cc.gediaoac.GediaoACPlugin;
+import cc.gediaoac.Settings;
+import cc.gediaoac.data.PlayerData;
+import cc.gediaoac.util.Reflect;
+import net.minecraft.server.v1_8_R3.PacketPlayInAbilities;
+import net.minecraft.server.v1_8_R3.PacketPlayInBlockPlace;
+import net.minecraft.server.v1_8_R3.PacketPlayInFlying;
+import net.minecraft.server.v1_8_R3.PacketPlayInHeldItemSlot;
+import net.minecraft.server.v1_8_R3.PacketPlayInSteerVehicle;
+import net.minecraft.server.v1_8_R3.PacketPlayInUseEntity;
+import net.minecraft.server.v1_8_R3.PacketPlayOutEntityVelocity;
+import net.minecraft.server.v1_8_R3.PacketPlayOutPosition;
+
 public final class CheckManager {
 
     private final GediaoACPlugin plugin;
