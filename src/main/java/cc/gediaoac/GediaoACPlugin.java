@@ -32,6 +32,7 @@ import org.bukkit.scheduler.BukkitTask;
 
 import io.netty.channel.Channel;
 
+import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
@@ -187,6 +188,33 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
         }
     }
 
+    /**
+     * Immutable per-tick copy of entity positions. The Netty thread must never walk
+     * World.entityList itself, so right-click reach is measured against this snapshot.
+     * Layout: x, y, z, halfWidth, height.
+     */
+    private volatile Map<Integer, double[]> entitySnapshot = new HashMap<Integer, double[]>();
+
+    public Map<Integer, double[]> entitySnapshot() {
+        return entitySnapshot;
+    }
+
+    private void snapshotEntities() {
+        Map<Integer, double[]> map = new HashMap<Integer, double[]>();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            Location l = p.getLocation();
+            map.put(p.getEntityId(), new double[]{l.getX(), l.getY(), l.getZ(), 0.3D, 1.8D});
+        }
+        for (World w : Bukkit.getWorlds()) {
+            for (org.bukkit.entity.Entity e : w.getEntities()) {
+                if (e instanceof Player) continue;
+                Location l = e.getLocation();
+                map.put(e.getEntityId(), new double[]{l.getX(), l.getY(), l.getZ(), 0.4D, 1.2D});
+            }
+        }
+        entitySnapshot = map;
+    }
+
     private void tick() {
         for (int i = 0; i < 400; i++) {
             Runnable r = mainQueue.poll();
@@ -196,6 +224,12 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
             } catch (Throwable t) {
                 getLogger().warning("task error: " + t);
             }
+        }
+
+        try {
+            snapshotEntities();
+        } catch (Throwable t) {
+            getLogger().warning("entity snapshot error: " + t);
         }
 
         for (Player p : Bukkit.getOnlinePlayers()) {
@@ -413,7 +447,8 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
                 }
                 sender.sendMessage(ChatColor.GRAY + d.name + " pos=" + fmt(d.x) + "," + fmt(d.y) + "," + fmt(d.z)
                         + " air=" + d.airTicks + " ground=" + d.onGround + " liquid=" + d.inLiquid
-                        + " ladder=" + d.onLadder + " vehicle=" + d.inVehicle + " ping=" + d.ping
+                        + " ladder=" + d.onLadder + " ice=" + d.onIce + " vehicle=" + d.inVehicle
+                        + " credit=" + fmt(d.speedCredit) + " ping=" + d.ping
                         + " exempt=" + d.exempt + " tp=" + (d.teleportUntil > 0) + " vel=" + d.velocity.pending);
                 return true;
             }
