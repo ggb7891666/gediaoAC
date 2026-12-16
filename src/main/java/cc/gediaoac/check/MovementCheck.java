@@ -97,6 +97,7 @@ public final class MovementCheck {
                 d.velocity.reset();
                 d.speedBuffer = 0D;
                 d.speedCredit = 0D;
+                d.lastPosAcceptNanos = now;
                 updateSafe(d);
                 d.teleportUntil = 0L;
                 return false;
@@ -248,6 +249,22 @@ public final class MovementCheck {
             // Water and ladders used to disable the speed gate completely, so the only limit was
             // the 3.0 blocks/packet teleport check: 60 b/s at 20 packets/s. A ladder or a swim
             // still has a ceiling, it is just not the walking one.
+            // The gate above is horizontal only, and the vertical side had nothing below the 2.0
+            // teleport line: the server accepts 0.4 up-steps in water without correcting them, so
+            // 0.4 every 50 ms climbed 8 b/s with every check silent. Vanilla reference: swimming
+            // up ~0.06-0.16/tick, ladder 0.2/tick, jumping out of shallow water 0.42/tick (+0.1
+            // per jump-boost level). A knockback (S12) or slime bounce keeps its own exemption.
+            if (st.flyEnabled && dy > st.fluidMaxRise + 0.10D * Math.max(0, d.jumpAmp + 1)
+                    && (!d.nearSlime || now > d.slimeBounceUntil)
+                    && !(d.velocity.pending && now - d.velocity.startNanos <= d.velocity.windowNanos)) {
+                flag(d, "Fly", String.format("dy=%.3f fluid", dy));
+                if (st.setback) plugin.requestSetback(d);
+                d.yaw = yaw; d.pitch = pitch;
+                d.onGround = ground;
+                d.lastMoveNanos = now;
+                d.lastDeltaH = dh; d.lastDeltaY = dy;
+                return true;
+            }
             double pot = 1.0D + st.speedPotion * (d.speedAmp + 1);
             double base = st.maxSpeed * 1.8D * pot;
             if (speedOverBudget(d, base, dh, dtMs, now) && d.speedBuffer > st.speedBufferLimit) {
@@ -357,8 +374,9 @@ public final class MovementCheck {
      */
     private boolean speedOverBudget(PlayerData d, double base, double dh, long dtMs, long now) {
         double cap = SpeedBudget.creditCap(base);
-        if (d.speedCredit > cap) d.speedCredit = cap;
-        d.speedCredit += SpeedBudget.refill(base, dtMs);
+        // Clamp after the refill: clamping first let the bucket end every packet at cap + one
+        // refill (a 600 ms stall added 4.44 on top of a full bucket).
+        d.speedCredit = Math.min(cap, d.speedCredit + SpeedBudget.refill(base, dtMs));
         // Knockback is a one-shot allowance for this packet, never stored credit: pumping it into
         // the pool let a single TNT hit bank 6.66 blocks and pay for a 6.7 block blink later.
         double kbBonus = 0D;

@@ -85,8 +85,7 @@ public final class MovementMathSim {
             long dt = 10L;
             double dh = 0.37D; // 37 blocks/s, the old exploit value
             double cap = SpeedBudget.creditCap(BASE);
-            if (credit > cap) credit = cap;
-            credit += SpeedBudget.refill(BASE, dt);
+            credit = Math.min(cap, credit + SpeedBudget.refill(BASE, dt));
             double spend = Math.min(credit, SpeedBudget.spendCap(BASE, dt));
             if (dh > spend) {
                 buffer += dh - spend;
@@ -120,8 +119,7 @@ public final class MovementMathSim {
             long dt = i == 0 ? 600L : 1L;
             double dh = 0.28D;
             double cap = SpeedBudget.creditCap(BASE);
-            if (credit > cap) credit = cap;
-            credit += SpeedBudget.refill(BASE, dt);
+            credit = Math.min(cap, credit + SpeedBudget.refill(BASE, dt));
             double spend = Math.min(credit, SpeedBudget.spendCap(BASE, dt));
             if (dh > spend) {
                 buffer += dh - spend;
@@ -133,6 +131,7 @@ public final class MovementMathSim {
             }
         }
         check("lag: a 600 ms stall plus 12 catch-up packets is not flagged", flagged == 0);
+        check("lag: credit never exceeds its cap after the stall", credit <= SpeedBudget.creditCap(BASE) + 1e-9D);
     }
 
     /** A banked pool must not be spendable as one instant jump. */
@@ -149,9 +148,8 @@ public final class MovementMathSim {
         double credit = SpeedBudget.creditCap(BASE);
         double low = Double.MAX_VALUE;
         for (int i = 0; i < 200; i++) {
-            credit += SpeedBudget.refill(BASE, 50L);
+            credit = Math.min(SpeedBudget.creditCap(BASE), credit + SpeedBudget.refill(BASE, 50L));
             credit -= 0.2806D;
-            if (credit > SpeedBudget.creditCap(BASE)) credit = SpeedBudget.creditCap(BASE);
             low = Math.min(low, credit);
         }
         check("legit: sprint keeps at least one tick of credit", low >= 0.3D);
@@ -184,8 +182,7 @@ public final class MovementMathSim {
         double buffer = 0.0D;
         for (int packet = 1; packet <= packets; packet++) {
             double cap = SpeedBudget.creditCap(base);
-            if (credit > cap) credit = cap;
-            credit += SpeedBudget.refill(base, dtMs);
+            credit = Math.min(cap, credit + SpeedBudget.refill(base, dtMs));
             double spend = Math.min(credit, SpeedBudget.spendCap(base, dtMs));
             if (dh > spend) {
                 buffer += dh - spend;

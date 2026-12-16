@@ -44,6 +44,7 @@ checks:
     glide-air-ticks: 12
     hover-horizontal: 0.02  # 只有真正悬空静止才豁免（水平位移）
     hover-vertical: 0.02
+    fluid-max-rise: 0.65   # 水里/梯子上每包垂直上升上限（1.8：游泳≈0.16、爬梯 0.2、浅水起跳 0.42）
   nofall:
     enabled: true
     tolerance: 0.10        # ground=true 与服务器实际支撑面差值超过该值判 NoFall

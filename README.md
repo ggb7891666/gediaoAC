@@ -60,7 +60,7 @@ java -cp /tmp/gdsim CombatPunishSim   # 70 项断言
 mkdir -p /tmp/gdmove
 javac -encoding UTF-8 -d /tmp/gdmove sim/MovementMathSim.java \
   src/main/java/cc/gediaoac/util/SpeedBudget.java
-java -cp /tmp/gdmove MovementMathSim   # 40 项断言
+java -cp /tmp/gdmove MovementMathSim   # 41 项断言
 ```
 
 ## 配置
@@ -75,6 +75,7 @@ java -cp /tmp/gdmove MovementMathSim   # 40 项断言
 | fly.max-jump-height | 1.35 |
 | fly.max-air-rise-ticks | 8 |
 | fly.glide-air-ticks | 12 |
+| fly.fluid-max-rise | 0.65（水里/梯子上每包垂直上升上限；游泳 ≤0.16、爬梯 0.2、浅水起跳 0.42） |
 | nofall.enabled / tolerance | true / 0.10 |
 | step.max-step | 0.65 |
 | timer.max-position-packets-3s | 63（超过 94 丢包并拉回） |
@@ -119,11 +120,12 @@ exempt:
 - 不使用 C0F 事务确认、不使用 S32 面包、不用 `ping <= 0` 门控，因此交易/延迟类 Disabler 无效。
 - 无位置包（C03 flying / C05 look）只更新朝向：不写 `onGround`、不碰 `airTicks/groundTicks/takeoffY`，也不参与 NoFall 判定。它计入 100ms burst 并把 `lastMoveNanos` 往前推，所以 `C04(ground=false)+C03(ground=true)` 这种组合既冻不住滞空时间，也换不到 3 tick 的 dt 补贴。
 - 丢包不推进基线：被判 Speed/Step/Fly 的包会被取消，服务端位置没变，所以 `d.x/d.y/d.z` 保持在上一个被接受的位置，直到拉回、传送或客户端自己回到合法位置。旧版边丢边推进基线的写法会让后续 `dh` 相对客户端计算，判据全部失真。
-- 速度预算按时间折算，并用"信用桶"结算：每个包按 `dtMs/50`（0.002~12 tick）补充 `(base+0.03)*t` 的额度，移动多少扣多少，上限 12 tick（600ms 卡顿后一次性到达的补发包正好能吃掉自己那段距离）。包率不再换距离——1ms 一包、10ms 一包和 50ms 一包每秒都只有 `(base+0.03)*20` ≈ 7.4 格；600ms 延迟后一次性到达的补发包由桶内额度吸收，不会被当成加速。下限定成 0.002 tick（0.1ms）而不是 0.05 tick：后者在 1ms 一包时每包白送 2.5ms 额度，1000 包/秒能跑出 18.5 格/秒。
+- 速度预算按时间折算，并用"信用桶"结算：每个包按 `dtMs/50`（0.002~12 tick）补充 `(base+0.03)*t` 的额度，移动多少扣多少，先补充再夹到上限（旧版先夹后加，满桶时还能多出一次 refill）。包率不再换距离——1ms 一包、10ms 一包和 50ms 一包每秒都只有 `(base+0.03)*20` ≈ 7.4 格；600ms 延迟后一次性到达的补发包由桶内额度吸收，不会被当成加速。下限定成 0.002 tick（0.1ms）而不是 0.05 tick：后者在 1ms 一包时每包白送 2.5ms 额度，1000 包/秒能跑出 18.5 格/秒。
 - 单包能花的额度跟着这一包覆盖的时间走：`spendCap = base * (min(dtTick,3) + 1)`（50ms 时 0.68 格，600ms 时 1.36 格），不是固定的每包定额。旧版 `base*6+0.3 = 2.34` 是每包常量，两个间隔 100ms 的包就能在 Speed 和 Teleport 都通过的情况下走完 4.68 格，等于一个 blink。
 - 击退额度是"本包一次性"：`spend = min(credit, spendCap) + kbBonus`，不再写进 `speedCredit`。旧版把击退直接顶到 `cap*1.5`（6.66 格），一发 TNT 就能存下一笔足够 6.7 格瞬移的信用。
 - Timer 现在有后果：100ms 突发超过 2 倍阈值、或 3 秒位置包超过 1.5 倍阈值时直接丢包并拉回（只拉回，不 ban/kick），同时清空包队列（不清空则超出阈值后窗口内每一包都被丢，客户端恢复正常也回不来）。旧版 Timer 只发告警，包率等于白送的速度乘数。队列只按时间裁剪（100ms / 3s 窗口），另加 40 / 400 的硬上限防止内存膨胀；上一版先按 63 裁队列再拿 94 当阈值，峰值永远到不了阈值，两个 enforce 分支都是死代码。被 Timer 丢弃的包同样不推进基线，所以下一包报的是"整段距离 / 整段时间"，比例仍然诚实，不会把一次丢包变成一串假 Speed。
 - 液体/梯子不再整段跳过速度检查：给 `max-speed * 1.8` 的额度上限（约 12 格/秒），只能防"每包 2.99 格"的贴脸飞行，正常游泳/爬梯不受影响；额度同样乘药水系数，速度药水在水里不会被误判。
+- 液体/梯子的垂直方向同样有上限：每包 `dy > fluid-max-rise (0.65) + 0.10 × (跳跃提升等级)` 判 Fly 并拉回（S12 击退窗口内与粘液弹起后 200ms 豁免）。原版服务端不校正水里的 0.4/tick 上升，旧版垂直只受 2.0 的 Teleport 线约束，0.4 每 50ms 就能静默爬 8 格/秒。
 - 冰面不再整段跳过：给 1.0/tick 的上限（冰上冲刺跳的真实峰值约 0.9），既能拦住"冰上 + Scaffold 一路滑 60 格/秒"，也不会误伤正常滑行。冰上加速度来自摩擦而不是药水，所以药水在这一档按一半系数降权（Speed II 约 1.2/tick），不再让 1.0 被 1.4 倍满乘成 1.4。
 - 载具直接丢包：乘客位置由容器实体在服务端驱动，丢掉 C04 不会影响服务端位置。旧版 `2.8/tick` 只发告警、没有 `return`、也没有拉回，且 `inVehicle` 同时关掉了 Fly/Step/NoFall/Velocity，坐船等于 56 格/秒无任何后果；现在超过 `2.2/tick`（冰船极限之上、3.0 传送线之下）就丢包。
 - hover 只在 `py - takeoffY <= max-jump-height` 时成立，0.02/tick 的无限爬升会在 1.35 格后退出 hover 并被 Fly 判掉。
@@ -168,6 +170,10 @@ exempt:
 | 攒满信用后单包瞬移 3 格 | 超过单包上限 0.68（50ms），判 Speed 而不是放行 |
 | 冰面滑行 0.90/tick × 40 tick | 无 Speed（上限 1.0/tick） |
 | 冰面 1.40/tick | Speed（1.400>1.000 ice） |
+| 水里 0.16/tick × 30（正常上浮） | 无告警 |
+| 梯子上 0.2/tick × 30（正常爬梯） | 无告警 |
+| 水里 0.7/tick / 1.9/tick | Fly（dy=0.700 / dy=1.900 fluid，拉回） |
+| 梯子上 1.9/tick | Fly（dy=1.900 fluid，拉回） |
 | 对 160 格外实体右键 | BadPackets（interact d=160.09），快照带真实 AABB 且在包线程只读 |
 | 近距右键（1.5 / 2.8 格，载具） | 无告警 |
 | 600ms 停顿后 12 包补发 | 无 Speed（只有 Timer burst 告警） |

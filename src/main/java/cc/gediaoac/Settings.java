@@ -34,6 +34,8 @@ public final class Settings {
 
     public boolean flyEnabled = true;
     public boolean allowHover = true;
+    /** Max vertical rise per packet in water/ladder (blocks): swim ~0.16, ladder 0.2, shallow jump 0.42. */
+    public double fluidMaxRise = 0.65D;
     public double maxJumpHeight = 1.35D;
     public int maxAirRiseTicks = 8;
     public int glideAirTicks = 12;
@@ -120,6 +122,7 @@ public final class Settings {
 
         s.flyEnabled = c.getBoolean("checks.fly.enabled", s.flyEnabled);
         s.allowHover = c.getBoolean("checks.fly.allow-hover", s.allowHover);
+        s.fluidMaxRise = clamp(c.getDouble("checks.fly.fluid-max-rise", s.fluidMaxRise), 0.5D, 5.0D);
         s.maxJumpHeight = clamp(c.getDouble("checks.fly.max-jump-height", s.maxJumpHeight), 0.5D, 10.0D);
         s.maxAirRiseTicks = Math.max(1, c.getInt("checks.fly.max-air-rise-ticks", s.maxAirRiseTicks));
         s.glideAirTicks = Math.max(1, c.getInt("checks.fly.glide-air-ticks", s.glideAirTicks));
