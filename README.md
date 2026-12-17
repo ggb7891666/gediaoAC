@@ -71,7 +71,7 @@ java -cp /tmp/gdmove MovementMathSim   # 41 项断言
 |---|---|
 | movement.max-speed | 0.34/tick |
 | movement.sprint-jump-speed | 0.48（起跳后 150ms 内，空中 1-4 tick 用 0.37 档） |
-| fly.hover-horizontal / vertical | 0.02 / 0.02（只在 max-jump-height 1.35 以内的悬停成立） |
+| fly.hover-horizontal / vertical | 0.02 / 0.02（只在 max-jump-height 1.35 以内的悬停成立；悬空静止同时豁免 Fly 与 Velocity） |
 | fly.max-jump-height | 1.35 |
 | fly.max-air-rise-ticks | 8 |
 | fly.glide-air-ticks | 12 |
@@ -143,7 +143,7 @@ exempt:
 - 违规计数是滑动窗口：每次 flag 都会把窗口起点往前推，玩家停手后 VL 会自然消退，不会在"可拉回"状态里滞留满 60 秒。
 - 不使用 C0A 计数，CPS 只数 C02 ATTACK。
 - 只信服务端发出的 S08 传送；客户端自己发的大位移一律 Teleport 判定且不更新基线。
-- 悬空静止（水平 ≤0.02、垂直 ≤0.02）不判 Fly、不拉回；悬空移动/上升按 Fly 处理。
+- 悬空静止（水平 ≤0.02、垂直 ≤0.02）不判 Fly、不拉回；悬空移动/上升按 Fly 处理。悬空静止（卡空）同时豁免 Velocity 击退检测：S12 发出时或窗口结算时处于悬空静止状态的，不按反击退判定；在地面站立不动不属于卡空，仍照常判 Velocity。
 - NoFall：客户端 `ground=true` 与服务器实际支撑面不符时先挂起，等下一 tick 服务器应用位置后再校验，避免正常落地被误判。支撑面高度取 NMS 方块真实碰撞箱（箱子 0.875、栅栏/墙 1.5、床、耕地上表层、上下半砖），不再只按 `Material.isSolid()` 猜整格高度，落在这些方块上不会被当成悬空。
 - Reach 对玩家走 C02 包（目标位置历史 + 延迟补偿），对生物在 `EntityDamageByEntityEvent` 里用 NMS 包围盒判定，两者不会重复计次。
 
@@ -185,7 +185,8 @@ exempt:
 | 攻击距离 3.5 格 | 不判 Reach |
 | 攻击距离 3.6 格（最近箱距 3.200） | Reach（3.200>3.10） |
 | 1 秒 16 次 C02 | CPS（16 attacks/1s） |
-| 被击退后原地不动 | Velocity（h=0.000/0.300） |
+| 悬空静止（卡空，ground=false 原地不动）中被击退 | 无 Velocity、无 Fly |
+| 被击退后原地不动（地面） | Velocity（h=0.000/0.300） |
 | NaN 坐标 / y=-500 / pitch=120 | BadPackets |
 | C13 flying=true、C09 slot=9、C08 face=7 | BadPackets |
 

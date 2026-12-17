@@ -98,6 +98,7 @@ public final class MovementCheck {
                 d.speedBuffer = 0D;
                 d.speedCredit = 0D;
                 d.lastPosAcceptNanos = now;
+                d.hovering = false;
                 updateSafe(d);
                 d.teleportUntil = 0L;
                 return false;
@@ -153,6 +154,9 @@ public final class MovementCheck {
         // (still |dy| <= hover-vertical) and Fly is short-circuited on every packet.
         boolean hover = st.allowHover && dh <= st.hoverHorizontal && Math.abs(dy) <= st.hoverVertical
                 && (Double.isNaN(d.takeoffY) || py - d.takeoffY <= st.maxJumpHeight);
+        // Same hover state, but only while airborne: standing still on the ground is not 卡空
+        // and must stay subject to the knockback check.
+        boolean hoverStill = false;
 
         if (!skipPhysics) {
             // Slime blocks only excuse the vertical bounce; keeping the speed gate closed
@@ -222,6 +226,7 @@ public final class MovementCheck {
                 d.groundTicks++;
                 d.takeoffY = Double.NaN;
             }
+            hoverStill = hover && airborne;
 
             if (st.flyEnabled && !hover && (!d.nearSlime || now > d.slimeBounceUntil)) {
                 double rise = Double.isNaN(d.takeoffY) ? 0D : py - d.takeoffY;
@@ -303,6 +308,7 @@ public final class MovementCheck {
         d.lastPosAcceptNanos = now;
         d.lastDeltaY = dy;
         d.lastDeltaH = dh;
+        d.hovering = hoverStill;
         updateSafe(d);
         return false;
     }
@@ -498,6 +504,7 @@ public final class MovementCheck {
         d.speedBuffer = 0D;
         d.speedCredit = 0D;
         d.velocity.reset();
+        d.hovering = false;
         updateSafe(d);
     }
 

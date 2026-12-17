@@ -38,6 +38,9 @@ public final class VelocityCheck {
         double h = Geometry.horizontal(v[0], v[2]);
         if (h < st.velocityMinKnockback && v[1] < 0.12D) return;
         if (d.inLiquid || d.onLadder || d.inVehicle || d.allowFlight) return;
+        // Hover (卡空/悬空静止) is exempt from Fly, so it is exempt from the knockback check too:
+        // a client frozen in mid-air produces no displacement to compare against the S12 impulse.
+        if (d.hovering) return;
 
         boolean wall = false;
         if (Math.abs(v[0]) >= Math.abs(v[2])) {
@@ -66,6 +69,11 @@ public final class VelocityCheck {
         if (!d.velocity.expired(now)) return;
 
         if (d.inLiquid || d.onLadder || d.inVehicle || d.allowFlight) {
+            d.velocity.reset();
+            return;
+        }
+        // Still hovering in mid-air when the window closes: same 卡空 exemption as Fly.
+        if (d.hovering) {
             d.velocity.reset();
             return;
         }

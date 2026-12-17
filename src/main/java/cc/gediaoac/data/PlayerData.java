@@ -32,6 +32,12 @@ public final class PlayerData {
     public volatile long sprintJumpUntil;
     public volatile double lastDeltaY;
     public volatile double lastDeltaH;
+    /**
+     * True when the last accepted movement packet was a still-in-air hover (悬空静止/卡空):
+     * same condition that exempts Fly from &quot;hover&quot;, kept here so VelocityCheck uses the
+     * exact same state instead of re-deriving it from stale deltas.
+     */
+    public volatile boolean hovering;
 
     // last plausible location used for setbacks
     public volatile double safeX, safeY, safeZ;
@@ -188,6 +194,7 @@ public final class PlayerData {
         sprintJumpUntil = 0L;
         lastDeltaY = 0D;
         lastDeltaH = 0D;
+        hovering = false;
         speedBuffer = 0D;
         // A setback must not refund distance: 1.0 here let every pull-back pay for one free block.
         speedCredit = 0D;

@@ -38,7 +38,7 @@ checks:
     setback-vl: 3
   fly:
     enabled: true
-    allow-hover: true      # 悬空静止不判定、不拉回
+    allow-hover: true      # 悬空静止（卡空）不判 Fly、不拉回，同时豁免 Velocity 击退检测
     max-jump-height: 1.35
     max-air-rise-ticks: 8
     glide-air-ticks: 12
