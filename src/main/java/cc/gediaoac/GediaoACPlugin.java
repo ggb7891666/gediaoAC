@@ -99,11 +99,48 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
     public void reloadSettings() {
         reloadConfig();
         loadSettings();
+        for (Player p : Bukkit.getOnlinePlayers()) {
+            PlayerData d = players.get(p.getUniqueId());
+            if (d != null) applyExempt(p, d, computeExempt(p));
+        }
         if (combatPunish != null) {
             for (PlayerData d : players.values()) {
                 combatPunish.onReload(d);
             }
         }
+    }
+
+    /** Exemption list / bypass permission check; true means fully trusted, all packets pass. */
+    private boolean computeExempt(Player p) {
+        return p.hasPermission(settings.bypassPermission)
+                || settings.exemptPlayers.contains(p.getName().toLowerCase(Locale.ROOT))
+                || settings.exemptUuids.contains(p.getUniqueId().toString());
+    }
+
+    /** Applies an exemption state change; leaving the list resyncs the baseline to server truth. */
+    private void applyExempt(Player p, PlayerData d, boolean nowExempt) {
+        boolean wasExempt = d.exempt;
+        if (nowExempt && !wasExempt) {
+            d.velocity.reset();
+        } else if (!nowExempt && wasExempt) {
+            resyncFromServer(p, d);
+        }
+        d.exempt = nowExempt;
+    }
+
+    private void resyncFromServer(Player p, PlayerData d) {
+        Location loc = p.getLocation();
+        long now = System.nanoTime();
+        d.x = loc.getX(); d.y = loc.getY(); d.z = loc.getZ();
+        d.yaw = loc.getYaw(); d.pitch = loc.getPitch();
+        d.onGround = p.isOnGround();
+        d.safeX = d.x; d.safeY = d.y; d.safeZ = d.z;
+        d.safeYaw = loc.getYaw(); d.safePitch = loc.getPitch();
+        d.clearMovementState();
+        d.lastMoveNanos = now;
+        d.lastPosAcceptNanos = now;
+        d.teleportUntil = now + 300_000_000L;
+        d.teleportWindowFlagged = false;
     }
 
     public Settings settings() { return settings; }
@@ -123,6 +160,7 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
 
     private void handleJoin(Player p) {
         PlayerData d = new PlayerData(p);
+        d.exempt = computeExempt(p);
         players.put(p.getUniqueId(), d);
         byEntityId.put(d.entityId, d);
         if (combatPunish != null) combatPunish.onJoin(d);
@@ -264,9 +302,7 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
             byEntityId.put(entityId, d);
         }
         d.dead = p.isDead();
-        d.exempt = p.hasPermission(settings.bypassPermission)
-                || settings.exemptPlayers.contains(p.getName().toLowerCase(Locale.ROOT))
-                || settings.exemptUuids.contains(p.getUniqueId().toString());
+        applyExempt(p, d, computeExempt(p));
         d.sprinting = p.isSprinting();
         d.sneaking = p.isSneaking();
         d.inVehicle = p.isInsideVehicle();
@@ -399,6 +435,7 @@ public final class GediaoACPlugin extends JavaPlugin implements Listener {
             public void run() {
                 Player p = d.player();
                 if (p == null || !p.isOnline() || p.isInsideVehicle() || p.getAllowFlight()) return;
+                if (d.exempt) return;
                 d.x = x; d.y = y; d.z = z;
                 d.clearMovementState();
                 d.lastMoveNanos = System.nanoTime();
