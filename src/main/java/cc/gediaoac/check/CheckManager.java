@@ -52,26 +52,32 @@ public final class CheckManager {
     }
 
     public boolean onBlockPlace(PlayerData d, PacketPlayInBlockPlace p) {
+        if (d.exempt) return false;
         return misc.onBlockPlace(d, p);
     }
 
     public boolean onAbilities(PlayerData d, PacketPlayInAbilities p) {
+        if (d.exempt) return false;
         return misc.onAbilities(d, p);
     }
 
     public boolean onHeldSlot(PlayerData d, PacketPlayInHeldItemSlot p) {
+        if (d.exempt) return false;
         return misc.onHeldSlot(d, p);
     }
 
     public boolean onSteerVehicle(PlayerData d, PacketPlayInSteerVehicle p) {
+        if (d.exempt) return false;
         return misc.onSteerVehicle(d, p);
     }
 
     public void onServerVelocity(PlayerData d, PacketPlayOutEntityVelocity p) {
+        if (d.exempt) return;
         velocity.begin(d, p);
     }
 
     public void onServerPosition(PlayerData d, PacketPlayOutPosition p) {
+        if (d.exempt) return;
         double[] pos = Reflect.position(p);
         if (pos == null) return;
         long now = System.nanoTime();
@@ -101,6 +107,7 @@ public final class CheckManager {
     }
 
     public void onServerRespawn(PlayerData d) {
+        if (d.exempt) return;
         d.clearMovementState();
         d.teleportUntil = 0L;
         d.lastMoveNanos = System.nanoTime();

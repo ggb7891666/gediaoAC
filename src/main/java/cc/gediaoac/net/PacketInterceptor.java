@@ -34,6 +34,12 @@ public final class PacketInterceptor extends ChannelDuplexHandler {
 
     @Override
     public void channelRead(ChannelHandlerContext ctx, Object msg) throws Exception {
+        // Exempt players are trusted: every packet — including illegal/malformed ones
+        // (BadPackets) — passes straight through untouched and takes effect, never cancelled.
+        if (data.exempt) {
+            super.channelRead(ctx, msg);
+            return;
+        }
         if (!(msg instanceof Packet)) {
             super.channelRead(ctx, msg);
             return;
@@ -80,6 +86,11 @@ public final class PacketInterceptor extends ChannelDuplexHandler {
 
     @Override
     public void write(ChannelHandlerContext ctx, Object msg, io.netty.channel.ChannelPromise promise) throws Exception {
+        // Trusted player: no outbound tracking/rewriting either, server packets go out as-is.
+        if (data.exempt) {
+            super.write(ctx, msg, promise);
+            return;
+        }
         try {
             if (msg instanceof PacketPlayOutEntityVelocity) {
                 plugin.checks().onServerVelocity(data, (PacketPlayOutEntityVelocity) msg);
