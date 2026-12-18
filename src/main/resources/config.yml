@@ -23,8 +23,10 @@ punish:
     strikes-others: 2    # 之后每次 2 次
     strike-cooldown-ms: 1000  # 同一检测两次计入之间至少间隔 1 秒，防瞬间刷满
 
+# 豁免名单（players / uuids / permission）里的玩家被完全信任：不仅跳过全部检测，
+# 其所有数据包（包括非法/畸形包）都原样放行并在服务端生效，不取消、不改写、不拉回。
 exempt:
-  permission: gediaoac.bypass   # 拥有该权限的玩家全部豁免
+  permission: gediaoac.bypass   # 拥有该权限的玩家全部豁免且全部数据包放行
   players: []            # 按玩家名豁免，不区分大小写；例如 ["Notch", "Herobrine"]
   uuids: []              # 按玩家 UUID 豁免；例如 ["069a79f4-44e9-4726-a5be-fca90e38aaf5"]
 

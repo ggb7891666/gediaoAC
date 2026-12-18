@@ -39,7 +39,7 @@ cd gediaoAC
 # JDK8=/path/to/jdk8 SPIGOT_JAR=/path/to/spigot-1.8.8.jar ./build.sh
 ```
 
-产物：`dist/gediaoAC.jar`。把 jar 放进服务端 `plugins/`，重启即可。目标 Java 8、Spigot/Paper 1.8.8（NMS v1_8_R3）。
+产物：`dist/gediaoAC.jar`。把 jar 放进服务端 `plugins/`，重启即可。目标 Java 8、Spigot/Paper 1.8.8（NMS v1_8_R3）。每个版本同时在 GitHub Releases 附带 `gediaoAC-<版本>.jar`（与飞书云盘同步上传）。
 
 ## 惩罚规则离线模拟
 
@@ -109,13 +109,15 @@ exempt:
 
 `exempt.players` 和 `exempt.uuids` 都支持多个；`/gediaoac reload` 会对在线玩家立即生效，无需重进。拥有 `gediaoac.bypass` 权限的玩家同样全部豁免。
 
+豁免玩家被完全信任：不仅跳过全部检测，其所有数据包也原样接受并生效——包括 BadPackets 类非法/畸形包（伪造 `abilities.flying=true`、非法槽位、异常放置面/坐标/朝向、超远右键等）都不取消、不改写、不拉回，出站包也不做任何状态跟踪。取消豁免后会用服务端当前位置重新同步基线（附 300ms 传送宽限），不会因为豁免期间没跟踪位置而误判。
+
 权限：`gediaoac.admin`（命令）、`gediaoac.alerts`（接收告警）、`gediaoac.bypass`（豁免）。
 
 命令：`/gediaoac reload|alerts|status [player]|debug [player]`，别名 `/hvg`、`/hac`。
 
 ## 实现要点
 
-- Netty `ChannelDuplexHandler` 注入在 `packet_handler` 之前；入站检查/取消，出站观察 S12/S08/S07。
+- Netty `ChannelDuplexHandler` 注入在 `packet_handler` 之前；入站检查/取消，出站观察 S12/S08/S07。豁免玩家走最前面的信任快速路径：`PlayerData.exempt` 为 true 时入站/出站包原样透传（连 BadPackets 非法包也全部放行生效），`CheckManager` 各入口同样先判豁免；`/gediaoac reload` 或权限/名单变化时新豁免立即生效，取消豁免则从服务端真实位置重同步基线。
 - 每 tick 主线程写 `PlayerData` 快照（液体、梯子、载具、allowFlight、药水、冰、粘液、墙、头顶、支撑面高度）；包线程只读快照，不跨线程调 Bukkit API。实体也由主线程每 tick 发布一份不可变快照，供包线程的右键距离使用：只收录可右键的实体（LivingEntity / Hanging / Vehicle），盒子直接取 NMS `getBoundingBox()` 的六元组，不再写死 0.8×1.2。
 - 不使用 C0F 事务确认、不使用 S32 面包、不用 `ping <= 0` 门控，因此交易/延迟类 Disabler 无效。
 - 无位置包（C03 flying / C05 look）只更新朝向：不写 `onGround`、不碰 `airTicks/groundTicks/takeoffY`，也不参与 NoFall 判定。它计入 100ms burst 并把 `lastMoveNanos` 往前推，所以 `C04(ground=false)+C03(ground=true)` 这种组合既冻不住滞空时间，也换不到 3 tick 的 dt 补贴。
@@ -189,6 +191,11 @@ exempt:
 | 被击退后原地不动（地面） | Velocity（h=0.000/0.300） |
 | NaN 坐标 / y=-500 / pitch=120 | BadPackets |
 | C13 flying=true、C09 slot=9、C08 face=7 | BadPackets |
+| 豁免玩家连续发送 0.4/tick ×8 加速包 | 无告警、全部放行，服务端位置实际移动 3.2 格 |
+| 同条件非豁免玩家 0.4/tick ×8 | Speed（0.400>0.333），部分包被丢弃，仅移动 2.0 格 |
+| 豁免玩家发送 C08 face=7 非法包 | 无 BadPackets 告警，包原样到达服务端 |
+| 豁免玩家发送 C09 slot=9 非法包 | AC 不拦，原版服务端收到后按自身规则踢出 Invalid hotbar selection |
+| 豁免后取消豁免（reload） | exempt 变 false，基线重同步到服务端位置，0.1/tick 移动无 Teleport/Speed 误判 |
 
 测试脚本在本 chat 根目录 `test-*.js`，测试服务端在 `testserver/`。
 
